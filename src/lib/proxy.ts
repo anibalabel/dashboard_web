@@ -1,4 +1,4 @@
-export const PROXY_ENDPOINT = import.meta.env.VITE_PROXY_URL || '/proxy.php';
+export const PROXY_ENDPOINT = import.meta.env.VITE_PROXY_URL || '/api/proxy';
 
 export function getProxyUrl(
   targetUrl: string,

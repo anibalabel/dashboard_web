@@ -192,29 +192,27 @@ interface QueryResult {
   insertId: number;
 }
 
-const DOOPLEX_CONFIG: DbConfig = {
-  host: 'mysql.us.cloudlogin.co',
-  port: 3306,
-  user: 'plusmovie_st',
-  password: '5083038xS/@',
-  database: 'plusmovie_st',
-};
+type WorkerDbPrefix = 'DOOPLEX' | 'DOCINES' | 'PLUSMOVIE';
+type WorkerEnv = Record<string, string | undefined>;
 
-const DOCINES_CONFIG: DbConfig = {
-  host: 'mysql.us.cloudlogin.co',
-  port: 3306,
-  user: 'plusmovie_do',
-  password: '5083038xS/@',
-  database: 'plusmovie_do',
-};
+function getWorkerDbConfig(prefix: WorkerDbPrefix, env: WorkerEnv = {}): DbConfig {
+  const host = String(env[`${prefix}_DB_HOST`] || env.DB_HOST || '').trim();
+  const rawPort = String(env[`${prefix}_DB_PORT`] || env.DB_PORT || '3306').trim();
+  const port = Number(rawPort) || 3306;
+  const user = String(env[`${prefix}_DB_USER`] || env.DB_USER || '').trim();
+  const password = String(env[`${prefix}_DB_PASSWORD`] ?? env.DB_PASSWORD ?? '');
+  const database = String(
+    env[`${prefix}_DB_NAME`] || env[`${prefix}_DB_DATABASE`] || env.DB_NAME || ''
+  ).trim();
 
-const PLUSMOVIE_CONFIG: DbConfig = {
-  host: 'mysql.us.cloudlogin.co',
-  port: 3306,
-  user: 'plusmpzj_docines',
-  password: '5083038xS/@',
-  database: 'plusmpzj_docines',
-};
+  if (!host || !user || !database) {
+    throw new Error(
+      `Faltan variables de entorno de MySQL para ${prefix} (${prefix}_DB_HOST, ${prefix}_DB_NAME, ${prefix}_DB_USER, ${prefix}_DB_PASSWORD)`
+    );
+  }
+
+  return { host, port, user, password, database };
+}
 
 const NUMERIC_COL_TYPES = new Set([1, 2, 3, 4, 5, 8, 9, 13]);
 
@@ -516,7 +514,7 @@ function nowDatetime(): string {
 // ============================================================================
 // 1. /login_dooplex.php
 // ============================================================================
-async function handleLoginDooplex(request: Request): Promise<Response> {
+async function handleLoginDooplex(request: Request, env: WorkerEnv): Promise<Response> {
   if (request.method !== 'POST') {
     return jsonResponse(405, { success: false, error: 'Método no permitido' });
   }
@@ -530,7 +528,7 @@ async function handleLoginDooplex(request: Request): Promise<Response> {
   }
 
   try {
-    return await withMysql(DOOPLEX_CONFIG, async (query) => {
+    return await withMysql(getWorkerDbConfig('DOOPLEX', env), async (query) => {
       const { rows } = await query('SELECT * FROM `users` WHERE `email` = ? LIMIT 1', [email]);
       const user = rows[0];
       if (!user) {
@@ -565,13 +563,13 @@ async function handleLoginDooplex(request: Request): Promise<Response> {
 // ============================================================================
 // 2. /dashboard.php
 // ============================================================================
-async function handleDashboard(request: Request): Promise<Response> {
+async function handleDashboard(request: Request, env: WorkerEnv): Promise<Response> {
   if (request.method !== 'GET') {
     return jsonResponse(405, { success: false, error: 'Método no permitido' });
   }
 
   try {
-    return await withMysql(DOOPLEX_CONFIG, async (query) => {
+    return await withMysql(getWorkerDbConfig('DOOPLEX', env), async (query) => {
       const moviesRes = await query('SELECT COUNT(*) AS total FROM movies');
       const seriesRes = await query('SELECT COUNT(*) AS total FROM series');
       const animesRes = await query('SELECT COUNT(*) AS total FROM animes');
@@ -598,11 +596,11 @@ async function handleDashboard(request: Request): Promise<Response> {
 // ============================================================================
 // 3. /movie_dooplex.php (con soporte completo de header, embed, youtubelink, hls, supported_hosts)
 // ============================================================================
-async function handleMovieDooplex(request: Request, searchParams: URLSearchParams): Promise<Response> {
+async function handleMovieDooplex(request: Request, searchParams: URLSearchParams, env: WorkerEnv): Promise<Response> {
   const method = request.method;
 
   try {
-    return await withMysql(DOOPLEX_CONFIG, async (query) => {
+    return await withMysql(getWorkerDbConfig('DOOPLEX', env), async (query) => {
       if (method === 'GET') {
         const tmdbId = searchParams.get('tmdb_id');
         const movieId = searchParams.get('movie_id');
@@ -751,11 +749,11 @@ async function handleMovieDooplex(request: Request, searchParams: URLSearchParam
 // ============================================================================
 // 4. /series_dooplex.php (con soporte completo de header, embed, youtubelink, hls, supported_hosts)
 // ============================================================================
-async function handleSeriesDooplex(request: Request, searchParams: URLSearchParams): Promise<Response> {
+async function handleSeriesDooplex(request: Request, searchParams: URLSearchParams, env: WorkerEnv): Promise<Response> {
   const method = request.method;
 
   try {
-    return await withMysql(DOOPLEX_CONFIG, async (query) => {
+    return await withMysql(getWorkerDbConfig('DOOPLEX', env), async (query) => {
       if (method === 'GET') {
         const tmdbId = searchParams.get('tmdb_id');
         const serieId = searchParams.get('serie_id');
@@ -937,11 +935,11 @@ async function handleSeriesDooplex(request: Request, searchParams: URLSearchPara
 // ============================================================================
 // 5. /anime_dooplex.php (con soporte completo de header, embed, youtubelink, hls, supported_hosts)
 // ============================================================================
-async function handleAnimeDooplex(request: Request, searchParams: URLSearchParams): Promise<Response> {
+async function handleAnimeDooplex(request: Request, searchParams: URLSearchParams, env: WorkerEnv): Promise<Response> {
   const method = request.method;
 
   try {
-    return await withMysql(DOOPLEX_CONFIG, async (query) => {
+    return await withMysql(getWorkerDbConfig('DOOPLEX', env), async (query) => {
       if (method === 'GET') {
         const tmdbId = searchParams.get('tmdb_id');
         const animeId = searchParams.get('anime_id');
@@ -1143,10 +1141,10 @@ async function handleAnimeDooplex(request: Request, searchParams: URLSearchParam
 // ============================================================================
 // 6. /movie_docines.php & /series_docines.php
 // ============================================================================
-async function handleMovieDocines(request: Request, searchParams: URLSearchParams): Promise<Response> {
+async function handleMovieDocines(request: Request, searchParams: URLSearchParams, env: WorkerEnv): Promise<Response> {
   const method = request.method;
   try {
-    return await withMysql(DOCINES_CONFIG, async (query) => {
+    return await withMysql(getWorkerDbConfig('DOCINES', env), async (query) => {
       if (method === 'GET') {
         const tmdbid = searchParams.get('tmdbid');
         const movieId = searchParams.get('movie_id');
@@ -1246,10 +1244,10 @@ async function handleMovieDocines(request: Request, searchParams: URLSearchParam
   }
 }
 
-async function handleSeriesDocines(request: Request, searchParams: URLSearchParams): Promise<Response> {
+async function handleSeriesDocines(request: Request, searchParams: URLSearchParams, env: WorkerEnv): Promise<Response> {
   const method = request.method;
   try {
-    return await withMysql(DOCINES_CONFIG, async (query) => {
+    return await withMysql(getWorkerDbConfig('DOCINES', env), async (query) => {
       if (method === 'GET') {
         const tmdbid = searchParams.get('tmdbid');
         const webSeriesId = searchParams.get('web_series_id');
@@ -1370,10 +1368,10 @@ async function handleSeriesDocines(request: Request, searchParams: URLSearchPara
 // ============================================================================
 // 7. /movie_plusmovie.php, /series_plusmovie.php & /login_plusmovie.php
 // ============================================================================
-async function handleMoviePlusmovie(request: Request, searchParams: URLSearchParams): Promise<Response> {
+async function handleMoviePlusmovie(request: Request, searchParams: URLSearchParams, env: WorkerEnv): Promise<Response> {
   const method = request.method;
   try {
-    return await withMysql(PLUSMOVIE_CONFIG, async (query) => {
+    return await withMysql(getWorkerDbConfig('PLUSMOVIE', env), async (query) => {
       if (method === 'GET') {
         const tmdbid = searchParams.get('tmdbid');
         const videosId = searchParams.get('videos_id');
@@ -1461,10 +1459,10 @@ async function handleMoviePlusmovie(request: Request, searchParams: URLSearchPar
   }
 }
 
-async function handleSeriesPlusmovie(request: Request, searchParams: URLSearchParams): Promise<Response> {
+async function handleSeriesPlusmovie(request: Request, searchParams: URLSearchParams, env: WorkerEnv): Promise<Response> {
   const method = request.method;
   try {
-    return await withMysql(PLUSMOVIE_CONFIG, async (query) => {
+    return await withMysql(getWorkerDbConfig('PLUSMOVIE', env), async (query) => {
       if (method === 'GET') {
         const title = searchParams.get('title');
         const videosInfoId = searchParams.get('videos_info_id');
@@ -1584,7 +1582,7 @@ async function handleSeriesPlusmovie(request: Request, searchParams: URLSearchPa
   }
 }
 
-async function handleLoginPlusmovie(request: Request): Promise<Response> {
+async function handleLoginPlusmovie(request: Request, env: WorkerEnv): Promise<Response> {
   if (request.method !== 'POST') {
     return jsonResponse(405, { success: false, error: 'Método no permitido' });
   }
@@ -1595,7 +1593,7 @@ async function handleLoginPlusmovie(request: Request): Promise<Response> {
     return jsonResponse(400, { success: false, error: 'Faltan parámetros (email, password)' });
   }
   try {
-    return await withMysql(PLUSMOVIE_CONFIG, async (query) => {
+    return await withMysql(getWorkerDbConfig('PLUSMOVIE', env), async (query) => {
       const { rows } = await query(
         'SELECT username, role FROM `user` WHERE email = ? AND password = ? AND role = ? LIMIT 1',
         [email, md5(password), 'admin']
@@ -1753,30 +1751,35 @@ export default {
       });
     }
 
-    switch (pathname) {
-      case '/login_dooplex.php':
-        return await handleLoginDooplex(request);
-      case '/dashboard.php':
-        return await handleDashboard(request);
-      case '/movie_dooplex.php':
-        return await handleMovieDooplex(request, url.searchParams);
-      case '/series_dooplex.php':
-        return await handleSeriesDooplex(request, url.searchParams);
-      case '/anime_dooplex.php':
-        return await handleAnimeDooplex(request, url.searchParams);
-      case '/movie_docines.php':
-        return await handleMovieDocines(request, url.searchParams);
-      case '/series_docines.php':
-        return await handleSeriesDocines(request, url.searchParams);
-      case '/movie_plusmovie.php':
-        return await handleMoviePlusmovie(request, url.searchParams);
-      case '/series_plusmovie.php':
-        return await handleSeriesPlusmovie(request, url.searchParams);
-      case '/login_plusmovie.php':
-        return await handleLoginPlusmovie(request);
-      case '/proxy.php':
+    const workerRoute =
+      pathname.startsWith('/api/')
+        ? pathname.slice(4).replace(/\.php$/i, '')
+        : pathname.endsWith('.php')
+          ? pathname.slice(0, -4)
+          : pathname;
+
+    switch (workerRoute) {
+      case '/login_dooplex':
+        return await handleLoginDooplex(request, env || {});
+      case '/dashboard':
+        return await handleDashboard(request, env || {});
+      case '/movie_dooplex':
+        return await handleMovieDooplex(request, url.searchParams, env || {});
+      case '/series_dooplex':
+        return await handleSeriesDooplex(request, url.searchParams, env || {});
+      case '/anime_dooplex':
+        return await handleAnimeDooplex(request, url.searchParams, env || {});
+      case '/movie_docines':
+        return await handleMovieDocines(request, url.searchParams, env || {});
+      case '/series_docines':
+        return await handleSeriesDocines(request, url.searchParams, env || {});
+      case '/movie_plusmovie':
+        return await handleMoviePlusmovie(request, url.searchParams, env || {});
+      case '/series_plusmovie':
+        return await handleSeriesPlusmovie(request, url.searchParams, env || {});
+      case '/login_plusmovie':
+        return await handleLoginPlusmovie(request, env || {});
       case '/proxy':
-      case '/api/proxy':
         return await handleProxy(request);
     }
 

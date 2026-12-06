@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseEnvContent, loadEnvFiles } from '../../server/env';
 import { createNodeAppServer, stripBasePath } from '../../server/nodeApp';
+import { normalizeApiRoute } from '../../server/apiPlugin';
 
 async function listenEphemeral(server: http.Server): Promise<number> {
   return await new Promise((resolve, reject) => {
@@ -176,5 +177,39 @@ DOOPLEX_DB_NAME='mi_bd'
       body: badApkBody,
     });
     expect(badApkRes.status).toBe(400);
+
+    // 9. Rutas internas /api/* equivalentes sin depender de .php
+    expect(normalizeApiRoute('/api/login_dooplex')).toBe('/login_dooplex');
+    expect(normalizeApiRoute('/api/movie_dooplex')).toBe('/movie_dooplex');
+    expect(normalizeApiRoute('/api/series_dooplex')).toBe('/series_dooplex');
+    expect(normalizeApiRoute('/api/anime_dooplex')).toBe('/anime_dooplex');
+    expect(normalizeApiRoute('/login_dooplex.php')).toBe('/login_dooplex');
+    expect(normalizeApiRoute('/login')).toBeNull();
+
+    const apiProxyRes = await fetch(`${base}/api/proxy`);
+    expect(apiProxyRes.status).toBe(400);
+
+    const apiVerRes = await fetch(`${base}/api/update_version`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ version: '3.5' }),
+    });
+    expect(apiVerRes.status).toBe(200);
+    expect(await apiVerRes.json()).toEqual({ success: true, version: '3.5' });
+
+    const apiUploadRes = await fetch(`${base}/api/upload_app`, {
+      method: 'POST',
+      headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}` },
+      body: multipartBody,
+    });
+    expect(apiUploadRes.status).toBe(200);
+
+    const badLoginRes = await fetch(`${base}/api/login_dooplex`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    expect(badLoginRes.status).toBe(400);
+    expect(await badLoginRes.json()).toEqual({ success: false, error: 'Faltan parámetros (email, password)' });
   });
 });

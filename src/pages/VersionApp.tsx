@@ -101,7 +101,7 @@ export default function VersionApp() {
 
     setApkUploading(true);
     try {
-      const res = await fetch('/upload_app.php', {
+      const res = await fetch('/api/upload_app', {
         method: 'POST',
         body: formData
       });
@@ -135,7 +135,7 @@ export default function VersionApp() {
 
     setVersionSaving(true);
     try {
-      const res = await fetch('/update_version.php', {
+      const res = await fetch('/api/update_version', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ version: nextVersion })

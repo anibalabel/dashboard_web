@@ -358,14 +358,15 @@ function isValidStreamNexusVersion(value) {
 var pools = {};
 function getDbConfig(prefix) {
   loadEnvFiles();
-  const host = process.env[`${prefix}_DB_HOST`] || process.env.DB_HOST || "localhost";
-  const port = Number(process.env[`${prefix}_DB_PORT`] || process.env.DB_PORT || 3306);
-  const user = process.env[`${prefix}_DB_USER`] || process.env.DB_USER || "";
+  const host = (process.env[`${prefix}_DB_HOST`] || process.env.DB_HOST || "localhost").trim();
+  const rawPort = (process.env[`${prefix}_DB_PORT`] || process.env.DB_PORT || "3306").trim();
+  const port = Number(rawPort) || 3306;
+  const user = (process.env[`${prefix}_DB_USER`] || process.env.DB_USER || "").trim();
   const password = process.env[`${prefix}_DB_PASSWORD`] ?? process.env.DB_PASSWORD ?? "";
-  const database = process.env[`${prefix}_DB_NAME`] || process.env[`${prefix}_DB_DATABASE`] || process.env.DB_NAME || "";
+  const database = (process.env[`${prefix}_DB_NAME`] || process.env[`${prefix}_DB_DATABASE`] || process.env.DB_NAME || "").trim();
   if (!user || !database) {
     throw new Error(
-      `Faltan variables de entorno de MySQL para ${prefix} (${prefix}_DB_NAME, ${prefix}_DB_USER, ${prefix}_DB_PASSWORD)`
+      `Faltan variables de entorno de MySQL para ${prefix} (${prefix}_DB_HOST, ${prefix}_DB_NAME, ${prefix}_DB_USER, ${prefix}_DB_PASSWORD)`
     );
   }
   return { host, port, user, password, database };
@@ -1536,67 +1537,81 @@ async function handleUpdateVersion(req, res, staticDir) {
     });
   }
 }
+var CANONICAL_API_ROUTES = /* @__PURE__ */ new Set([
+  "/login_dooplex",
+  "/dashboard",
+  "/movie_dooplex",
+  "/series_dooplex",
+  "/anime_dooplex",
+  "/movie_docines",
+  "/series_docines",
+  "/movie_plusmovie",
+  "/series_plusmovie",
+  "/login_plusmovie",
+  "/update_version",
+  "/upload_app"
+]);
+function normalizeApiRoute(pathname) {
+  if (!pathname.startsWith("/api/") && !pathname.endsWith(".php")) {
+    return null;
+  }
+  let candidate = pathname;
+  if (candidate.startsWith("/api/")) {
+    candidate = candidate.slice(4);
+  }
+  if (candidate.endsWith(".php")) {
+    candidate = candidate.slice(0, -4);
+  }
+  return CANONICAL_API_ROUTES.has(candidate) ? candidate : null;
+}
 async function handleApiRequest(req, res, options = {}) {
   if (!req.url) return false;
   const parsedUrl = new URL(req.url, "http://localhost");
   const pathname = options.pathnameOverride || parsedUrl.pathname;
-  const staticDir = import_node_path3.default.resolve(options.staticDir || import_node_path3.default.join(process.cwd(), "dist"));
-  const handledRoutes = /* @__PURE__ */ new Set([
-    "/login_dooplex.php",
-    "/dashboard.php",
-    "/movie_dooplex.php",
-    "/series_dooplex.php",
-    "/anime_dooplex.php",
-    "/movie_docines.php",
-    "/series_docines.php",
-    "/movie_plusmovie.php",
-    "/series_plusmovie.php",
-    "/login_plusmovie.php",
-    "/update_version.php",
-    "/upload_app.php"
-  ]);
-  if (!handledRoutes.has(pathname)) {
+  const routeKey = normalizeApiRoute(pathname);
+  if (!routeKey) {
     return false;
   }
+  const staticDir = import_node_path3.default.resolve(options.staticDir || import_node_path3.default.join(process.cwd(), "dist"));
   if (req.method === "OPTIONS") {
     sendJson(res, 200, { ok: true });
     return true;
   }
-  switch (pathname) {
-    case "/login_dooplex.php":
+  switch (routeKey) {
+    case "/login_dooplex":
       await handleLoginDooplex(req, res);
       return true;
-    case "/dashboard.php":
+    case "/dashboard":
       await handleDashboard(req, res);
       return true;
-    case "/movie_dooplex.php":
+    case "/movie_dooplex":
       await handleMovieDooplex(req, res, parsedUrl.searchParams);
       return true;
-    case "/series_dooplex.php":
+    case "/series_dooplex":
       await handleSeriesDooplex(req, res, parsedUrl.searchParams);
       return true;
-    case "/anime_dooplex.php":
+    case "/anime_dooplex":
       await handleAnimeDooplex(req, res, parsedUrl.searchParams);
       return true;
-    case "/movie_docines.php":
+    case "/movie_docines":
       await handleMovieDocines(req, res, parsedUrl.searchParams);
       return true;
-    case "/series_docines.php":
+    case "/series_docines":
       await handleSeriesDocines(req, res, parsedUrl.searchParams);
       return true;
-    case "/movie_plusmovie.php":
+    case "/movie_plusmovie":
       await handleMoviePlusmovie(req, res, parsedUrl.searchParams);
       return true;
-    case "/series_plusmovie.php":
+    case "/series_plusmovie":
       await handleSeriesPlusmovie(req, res, parsedUrl.searchParams);
       return true;
-    case "/login_plusmovie.php":
+    case "/login_plusmovie":
       await handleLoginPlusmovie(req, res);
       return true;
-    case "/update_version.php":
+    case "/update_version":
       await handleUpdateVersion(req, res, staticDir);
       return true;
-    case "/upload_app.php":
+    case "/upload_app":
       await handleUploadApkRequest(req, res, staticDir);
       return true;
     default:
