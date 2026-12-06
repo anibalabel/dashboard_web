@@ -1,5 +1,13 @@
+import { formatDoodstreamUrl } from './doodstreamUtils';
+
 // Synchronous fast SHA-256 in pure JS for Proof-of-Work mining and AES key derivation
-function sha256Sync(ascii: string): string {
+function sha256Sync(input: string): string {
+  const utf8Bytes = new TextEncoder().encode(input);
+  let ascii = '';
+  for (let i = 0; i < utf8Bytes.length; i++) {
+    ascii += String.fromCharCode(utf8Bytes[i]);
+  }
+
   function rightRotate(value: number, amount: number): number {
     return (value >>> amount) | (value << (32 - amount));
   }
@@ -179,7 +187,6 @@ function aesDecryptCBCSync(ciphertextWithIvBase64: string, keyBytes: Uint8Array)
       }
 
       for (let round = Nr - 1; round >= 1; round--) {
-        const s0 = state[0], s4 = state[4], s8 = state[8], s12 = state[12];
         const s1 = state[1], s5 = state[5], s9 = state[9], s13 = state[13];
         const s2 = state[2], s6 = state[6], s10 = state[10], s14 = state[14];
         const s3 = state[3], s7 = state[7], s11 = state[11], s15 = state[15];
@@ -210,7 +217,6 @@ function aesDecryptCBCSync(ciphertextWithIvBase64: string, keyBytes: Uint8Array)
         }
       }
 
-      const s0 = state[0], s4 = state[4], s8 = state[8], s12 = state[12];
       const s1 = state[1], s5 = state[5], s9 = state[9], s13 = state[13];
       const s2 = state[2], s6 = state[6], s10 = state[10], s14 = state[14];
       const s3 = state[3], s7 = state[7], s11 = state[11], s15 = state[15];
@@ -309,6 +315,54 @@ export function extractCleanUrlFromEmbedLink(rawLink: string): string {
   return clean;
 }
 
+function hexToBytes(hex: string): Uint8Array {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < hex.length; i += 2) {
+    bytes[i / 2] = parseInt(hex.substring(i, i + 2), 16);
+  }
+  return bytes;
+}
+
+/**
+ * Validates that a candidate string is an actual http(s) URL (normalizing leading `//` to `https://`).
+ * Rejects un-decrypted Base64 ciphertext or arbitrary relative non-URL tokens.
+ */
+export function normalizeValidHttpUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  let cleaned = rawUrl.replace(/`/g, '').trim();
+  if (!cleaned) return null;
+  if (cleaned.startsWith('//')) {
+    cleaned = `https:${cleaned}`;
+  }
+  if (!/^https?:\/\/[a-z0-9.-]+/i.test(cleaned)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return cleaned;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Detects real Cloudflare interactive/blocking challenge pages without false-positives from
+ * passive Cloudflare analytics, email protection, or background telemetry scripts.
+ */
+export function isCloudflareChallengeHtml(html: string): boolean {
+  if (!html) return false;
+  return (
+    /<title>\s*(?:Just a moment|Attention Required!?\s*\|\s*Cloudflare)/i.test(html) ||
+    html.includes('id="challenge-form"') ||
+    html.includes('id="cf-please-wait"') ||
+    html.includes('window._cf_chl_opt') ||
+    html.includes('cf-browser-verification')
+  );
+}
+
 /**
  * Detects the anti-bot interstitial (Anubis) that embed69 may serve instead of the player.
  */
@@ -317,7 +371,7 @@ export function isEmbed69BotChallenge(html: string): boolean {
 }
 
 /**
- * Parses Embed69 iframe HTML, solves Proof-of-Work (PoW) if present, and decrypts AES links.
+ * Parses Embed69 iframe HTML, resolves LINK_CHALLENGE/PoW AES keys if present, and decrypts links.
  */
 export async function parseAndDecryptEmbed69(
   iframeHtml: string,
@@ -325,9 +379,9 @@ export async function parseAndDecryptEmbed69(
 ): Promise<Embed69LanguageGroup[] | null> {
   // 1. Locate data array in the HTML
   const dataMatch =
-    iframeHtml.match(/let\s+dataLink\s*=\s*(\[[\s\S]*?\]);/) ||
-    iframeHtml.match(/let\s+sortedEmbeds\s*=\s*(\[[\s\S]*?\]);/) ||
-    iframeHtml.match(/(?:const\s+data|var\s+dataLink)\s*=\s*(\[[\s\S]*?\]);/);
+    iframeHtml.match(/(?:let|const|var)\s+dataLink\s*=\s*(\[[\s\S]*?\]);/) ||
+    iframeHtml.match(/(?:let|const|var)\s+sortedEmbeds\s*=\s*(\[[\s\S]*?\]);/) ||
+    iframeHtml.match(/(?:let|const|var)\s+data\s*=\s*(\[[\s\S]*?\]);/);
 
   if (!dataMatch) {
     if (isEmbed69BotChallenge(iframeHtml)) {
@@ -335,6 +389,9 @@ export async function parseAndDecryptEmbed69(
         'Embed69 devolvió una página anti-bot (Anubis: "Making sure you\'re not a bot!") en lugar del reproductor. ' +
           'El proxy no puede obtener los datos mientras el desafío esté activo.'
       );
+    }
+    if (isCloudflareChallengeHtml(iframeHtml)) {
+      throw new Error('Embed69 devolvió un bloqueo activo de Cloudflare.');
     }
     return null;
   }
@@ -350,22 +407,24 @@ export async function parseAndDecryptEmbed69(
     return parsedData;
   }
 
-  // 2. Check for PoW challenge + salt
-  const challengeMatch = iframeHtml.match(/POW_CHALLENGE\s*=\s*['"]([^'"]+)['"]/);
-  const difficultyMatch = iframeHtml.match(/POW_DIFFICULTY\s*=\s*(\d+)/);
-  const saltMatch = iframeHtml.match(/POW_SALT\s*=\s*['"]([^'"]+)['"]/);
+  // 2. Derive AES key from either LINK_CHALLENGE + LINK_SALT (current) or POW_CHALLENGE + POW_DIFFICULTY + POW_SALT (legacy)
+  let aesKeyBytes: Uint8Array | null = null;
 
-  if (challengeMatch && difficultyMatch && saltMatch) {
-    const challenge = challengeMatch[1];
-    const difficulty = parseInt(difficultyMatch[1], 10);
-    const salt = saltMatch[1];
+  const powChallengeMatch = iframeHtml.match(/POW_CHALLENGE\s*=\s*['"`]([^'"`]+)['"`]/);
+  const powDifficultyMatch = iframeHtml.match(/POW_DIFFICULTY\s*=\s*(\d+)/);
+  const powSaltMatch = iframeHtml.match(/POW_SALT\s*=\s*['"`]([^'"`]+)['"`]/);
+
+  const linkChallengeMatch = iframeHtml.match(/LINK_CHALLENGE\s*=\s*['"`]([^'"`]+)['"`]/);
+  const linkSaltMatch = iframeHtml.match(/LINK_SALT\s*=\s*['"`]([^'"`]+)['"`]/);
+
+  if (powChallengeMatch && powDifficultyMatch && powSaltMatch) {
+    const challenge = powChallengeMatch[1];
+    const difficulty = parseInt(powDifficultyMatch[1], 10);
+    const salt = powSaltMatch[1];
     const prefix = '0'.repeat(difficulty);
 
-    if (onLog) {
-      onLog(`Verificando encriptación PoW + AES...`);
-    }
+    onLog?.('Verificando encriptación PoW + AES...');
 
-    // Solve PoW
     let nonce = 0;
     while (true) {
       const hash = sha256Sync(challenge + nonce);
@@ -375,41 +434,149 @@ export async function parseAndDecryptEmbed69(
       nonce++;
     }
 
-    // Derive AES key bytes
-    const keyHashHex = sha256Sync(challenge + nonce + salt);
-    const aesKeyBytes = new Uint8Array(keyHashHex.length / 2);
-    for (let i = 0; i < keyHashHex.length; i += 2) {
-      aesKeyBytes[i / 2] = parseInt(keyHashHex.substring(i, i + 2), 16);
-    }
+    aesKeyBytes = hexToBytes(sha256Sync(challenge + nonce + salt));
+  } else if (linkChallengeMatch && linkSaltMatch) {
+    onLog?.('Descifrando enlaces Embed69 (AES-256)...');
+    aesKeyBytes = hexToBytes(sha256Sync(linkChallengeMatch[1] + linkSaltMatch[1]));
+  } else if (powChallengeMatch && powSaltMatch) {
+    onLog?.('Descifrando enlaces Embed69 (AES-256)...');
+    aesKeyBytes = hexToBytes(sha256Sync(powChallengeMatch[1] + powSaltMatch[1]));
+  }
 
-    // Decrypt all sortedEmbeds and downloadEmbeds links
-    for (let fi = 0; fi < parsedData.length; fi++) {
-      const file = parsedData[fi];
-      if (Array.isArray(file.sortedEmbeds)) {
-        for (let ei = 0; ei < file.sortedEmbeds.length; ei++) {
-          const item = file.sortedEmbeds[ei];
-          if (item && item.link && typeof item.link === 'string') {
-            const dec = aesDecryptCBCSync(item.link, aesKeyBytes);
-            if (dec) {
-              parsedData[fi].sortedEmbeds![ei].link = dec;
-            }
+  // 3. Decrypt all sortedEmbeds and downloadEmbeds links if an AES key was derived
+  if (aesKeyBytes) {
+    const decryptList = (items?: Embed69ServerItem[]) => {
+      if (!Array.isArray(items)) return;
+      for (const item of items) {
+        if (item && typeof item.link === 'string' && !normalizeValidHttpUrl(item.link)) {
+          const dec = aesDecryptCBCSync(item.link, aesKeyBytes!);
+          if (dec) {
+            item.link = dec.replace(/`/g, '').trim();
           }
         }
       }
+    };
 
-      if (Array.isArray(file.downloadEmbeds)) {
-        for (let ei = 0; ei < file.downloadEmbeds.length; ei++) {
-          const item = file.downloadEmbeds[ei];
-          if (item && item.link && typeof item.link === 'string') {
-            const dec = aesDecryptCBCSync(item.link, aesKeyBytes);
-            if (dec) {
-              parsedData[fi].downloadEmbeds![ei].link = dec;
-            }
-          }
-        }
-      }
+    for (const file of parsedData) {
+      decryptList(file.sortedEmbeds);
+      decryptList(file.downloadEmbeds);
     }
   }
 
   return parsedData;
+}
+
+const EMBED69_SERVER_ALIAS_MAP: Record<string, string[]> = {
+  voe: ['voe', 'voesx'],
+  filemoon: ['filemoon', 'byse', 'bysekoze', 'bysesukior', 'bysevepoin', 'byseqekaho', 'moonplayer'],
+  streamwish: ['streamwish', 'embedwish', 'wishembed', 'hgcloud', 'hglink', 'swishsrv'],
+  earnvids: ['earnvids', 'earnvid', 'smoothpre', 'vidhide', 'vidhidepro', 'dhtpre', 'peytonepre', 'movearnpre', 'morencius'],
+  vidhide: ['vidhide', 'vidhidepro', 'earnvids', 'earnvid', 'smoothpre', 'dhtpre', 'peytonepre', 'movearnpre', 'morencius'],
+  uqload: ['uqload', 'uq', 'uqlink'],
+  doodstream: ['doodstream', 'dood', 'ds2play', 'dofast', 'playmogo'],
+};
+
+/**
+ * Returns match priority (2 = exact match, 1 = known alias match, 0 = no match) for Embed69 server names.
+ */
+export function getEmbed69ServerMatchPriority(embedServerName: string, targetServer: string): number {
+  const actual = embedServerName.trim().toLowerCase();
+  const target = targetServer.trim().toLowerCase();
+  if (!actual || !target) return 0;
+  if (actual === target) return 2;
+
+  const aliases = EMBED69_SERVER_ALIAS_MAP[target];
+  if (aliases && aliases.includes(actual)) {
+    return 1;
+  }
+  return 0;
+}
+
+function classifyEmbed69Language(langRaw: string): keyof ExtractedLanguageUrls {
+  const lang = langRaw.trim().toUpperCase();
+  if (lang === 'LAT' || lang === 'LATINO' || lang === 'ES-MX') return 'lat';
+  if (lang === 'ESP' || lang === 'CASTELLANO' || lang === 'CAST' || lang === 'ES-ES') return 'cast';
+  if (lang === 'SUB' || lang === 'SUBTITULADO' || lang === 'VOSE' || lang === 'ING' || lang === 'INGLES' || lang === 'EN') {
+    return 'sub';
+  }
+  return 'lat';
+}
+
+/**
+ * Extracts, validates, resolves redirects (for StreamWish), and normalizes language URLs
+ * from decrypted Embed69 groups, filling any missing language slots on `current`.
+ */
+export async function resolveEmbed69Urls(
+  parsedData: Embed69LanguageGroup[],
+  targetServer: string,
+  options?: {
+    resolveRedirect?: (url: string) => Promise<string>;
+    onLog?: (msg: string, isError?: boolean) => void;
+    current?: ExtractedLanguageUrls;
+  }
+): Promise<ExtractedLanguageUrls> {
+  const result: ExtractedLanguageUrls = {
+    lat: options?.current?.lat ?? null,
+    cast: options?.current?.cast ?? null,
+    sub: options?.current?.sub ?? null,
+  };
+
+  for (const langGroup of parsedData) {
+    const langKey = classifyEmbed69Language(String(langGroup.video_language || langGroup.lang || ''));
+    if (result[langKey]) continue;
+
+    const candidates = [
+      ...(langGroup.sortedEmbeds || []).map((item, idx) => ({
+        item,
+        isSorted: 1,
+        priority: getEmbed69ServerMatchPriority(String(item.servername || ''), targetServer),
+        idx,
+      })),
+      ...(langGroup.downloadEmbeds || []).map((item, idx) => ({
+        item,
+        isSorted: 0,
+        priority: getEmbed69ServerMatchPriority(String(item.servername || ''), targetServer),
+        idx,
+      })),
+    ]
+      .filter((entry) => entry.priority > 0 && Boolean(entry.item.link))
+      .sort((a, b) => b.isSorted - a.isSorted || b.priority - a.priority || a.idx - b.idx);
+
+    for (const { item: server } of candidates) {
+      try {
+        const rawDecoded = extractCleanUrlFromEmbedLink(server.link);
+        let cleanUrl = normalizeValidHttpUrl(rawDecoded);
+        if (!cleanUrl) {
+          options?.onLog?.(
+            `Enlace inválido o no descifrado para ${server.servername}: ${rawDecoded.slice(0, 40)}`,
+            true
+          );
+          continue;
+        }
+
+        const effectiveServerName = targetServer || server.servername;
+        if (
+          options?.resolveRedirect &&
+          (String(server.servername).toLowerCase() === 'streamwish' || targetServer.toLowerCase() === 'streamwish')
+        ) {
+          options.onLog?.('Resolviendo redirección de Streamwish...');
+          const redirected = await options.resolveRedirect(cleanUrl);
+          cleanUrl = normalizeValidHttpUrl(redirected) || cleanUrl;
+        }
+
+        cleanUrl = formatDoodstreamUrl(cleanUrl, effectiveServerName);
+        if (cleanUrl) {
+          result[langKey] = cleanUrl;
+          break;
+        }
+      } catch (e) {
+        options?.onLog?.(
+          `Error al procesar enlace para ${server.servername}: ${e instanceof Error ? e.message : 'Error desconocido'}`,
+          true
+        );
+      }
+    }
+  }
+
+  return result;
 }

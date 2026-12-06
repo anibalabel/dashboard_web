@@ -129,7 +129,9 @@ export function subscribeEarnvidsConfig(callback: (baseUrl: string) => void): ()
             inMemoryBaseUrl = normalized;
             try {
               localStorage.setItem(STORAGE_KEY, normalized);
-            } catch {}
+            } catch {
+              // Ignore localStorage access errors
+            }
             callback(normalized);
           }
         }, (err) => {
@@ -161,7 +163,7 @@ export function isEarnvidsUrlOrServer(url?: string | null, serverName?: string):
   if (!url || typeof url !== 'string') return false;
   const trimmed = url.trim();
 
-  return /(?:earnvids\.[a-z0-9-]+|earnvid\.[a-z0-9-]+|smoothpre\.[a-z0-9-]+|smoothplay\.[a-z0-9-]+|vidhide[a-z0-9-]*\.[a-z0-9-]+|dhtpre\.[a-z0-9-]+|peytonepre\.[a-z0-9-]+|movearnpre\.[a-z0-9-]+|mivalyo\.[a-z0-9-]+)/i.test(trimmed);
+  return /(?:earnvids\.[a-z0-9-]+|earnvid\.[a-z0-9-]+|smoothpre\.[a-z0-9-]+|smoothplay\.[a-z0-9-]+|vidhide[a-z0-9-]*\.[a-z0-9-]+|dhtpre\.[a-z0-9-]+|peytonepre\.[a-z0-9-]+|movearnpre\.[a-z0-9-]+|mivalyo\.[a-z0-9-]+|morencius\.[a-z0-9-]+)/i.test(trimmed);
 }
 
 /**

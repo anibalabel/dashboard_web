@@ -1,52 +1,13 @@
 import { useState, FormEvent } from 'react';
 import { Search, Loader2, PlayCircle, AlertCircle, Terminal, Copy, CheckCircle, Check } from 'lucide-react';
 import { copyToClipboard } from '@/lib/clipboard';
-import { formatDoodstreamUrl } from '@/lib/doodstreamUtils';
-import { parseAndDecryptEmbed69, extractCleanUrlFromEmbedLink } from '@/lib/embed69Utils';
-import { getProxyUrl } from '@/lib/proxy';
+import { isCloudflareChallengeHtml } from '@/lib/embed69Utils';
+import { fetchPelisplusBzHtml, scrapePelisplusPlayerUrls } from '@/lib/pelisplusBzUtils';
 
 interface ScrapedResult {
   lat?: string | null;
   cast?: string | null;
   sub?: string | null;
-}
-
-const powCache = new Map<string, Uint8Array>();
-
-async function sha256(str: string) {
-  const buf = new TextEncoder().encode(str);
-  const hash = await window.crypto.subtle.digest('SHA-256', buf);
-  return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
-}
-
-async function solvePoW(challenge: string, difficulty: number, salt: string) {
-  if (powCache.has(challenge)) return powCache.get(challenge);
-  const prefix = '0'.repeat(difficulty);
-  let nonce = 0;
-  while (true) {
-    const hash = await sha256(challenge + nonce);
-    if (hash.startsWith(prefix)) {
-      const keyHash = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(challenge + nonce + salt));
-      const aesKey = new Uint8Array(keyHash);
-      powCache.set(challenge, aesKey);
-      return aesKey;
-    }
-    nonce++;
-    if (nonce > 500000) return null;
-  }
-}
-
-async function decryptAES(encryptedBase64: string, aesKey: Uint8Array) {
-  try {
-    const raw = Uint8Array.from(atob(encryptedBase64), c => c.charCodeAt(0));
-    const iv = raw.slice(0, 16);
-    const ciphertext = raw.slice(16);
-    const key = await window.crypto.subtle.importKey('raw', aesKey.slice(0, 32), { name: 'AES-CBC' }, false, ['decrypt']);
-    const decrypted = await window.crypto.subtle.decrypt({ name: 'AES-CBC', iv: iv }, key, ciphertext);
-    return new TextDecoder().decode(decrypted);
-  } catch (e) {
-    return encryptedBase64;
-  }
 }
 
 export default function ScraperMoviesPelisplus() {
@@ -61,43 +22,6 @@ export default function ScraperMoviesPelisplus() {
     setLogs(prev => [...prev, { msg, isError }]);
   };
 
-  const fetchHTML = async (targetUrl: string, refererUrl?: string) => {
-    // Para depuración: Intentar fetch directo primero, si falla por CORS, usar proxy
-    try {
-      if (!refererUrl) { // Solo para la URL principal, no para embed69 que siempre necesita proxy por referer
-        const directRes = await fetch(targetUrl);
-        if (directRes.ok) {
-          console.log("Fetch directo exitoso");
-          return await directRes.text();
-        }
-      }
-    } catch {
-      console.log("Fetch directo falló por CORS u otro error, usando proxy...");
-    }
-
-    // Usar proxy como fallback o cuando se necesita referer
-    const proxy = getProxyUrl(targetUrl, refererUrl ? { referer: refererUrl } : undefined);
-    try {
-      const res = await fetch(proxy);
-      if (!res.ok) throw new Error(`Error ${res.status} al conectar con proxy local`);
-      return await res.text();
-    } catch (error) {
-      console.error('Error en proxy local:', error);
-      throw error;
-    }
-  };
-
-  const resolveRedirect = async (targetUrl: string) => {
-    try {
-      const res = await fetch(getProxyUrl(targetUrl, { resolveRedirect: true }));
-      if (!res.ok) return targetUrl;
-      const data = await res.json();
-      return data.finalUrl || targetUrl;
-    } catch {
-      return targetUrl;
-    }
-  };
-
   const handleScrape = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!url) return;
@@ -107,320 +31,64 @@ export default function ScraperMoviesPelisplus() {
     setResults([]);
 
     try {
-      // 1. Lectura de la URL principal
-      addLog(`Iniciando petición a: ${url}`);
-      const html = await fetchHTML(url);
-      
+      const cleanUrl = url.trim();
+      addLog(`Iniciando petición a: ${cleanUrl}`);
+      const html = await fetchPelisplusBzHtml(cleanUrl);
       const finalResults: ScrapedResult[] = [];
 
       try {
-          // Loggear una parte del HTML para ver qué está devolviendo realmente el proxy
-          addLog(`Tamaño del HTML descargado: ${html.length} caracteres`);
-          
-          // DEPURACIÓN: Mostrar el título de la página descargada
-          const titleMatch = html.match(/<title>(.*?)<\/title>/i);
-          if (titleMatch) {
-            addLog(`TÍTULO DE LA PÁGINA: ${titleMatch[1]}`);
-          }
-          
-          // DEPURACIÓN: Si es Cloudflare, suele tener un body o script específico
-          if (html.includes('cloudflare') || html.includes('Just a moment')) {
-             addLog(`¡ALERTA! Posible bloqueo de Cloudflare detectado`);
-          }
+        addLog(`Tamaño del HTML descargado: ${html.length} caracteres`);
 
-          // Normalizar el HTML eliminando saltos de línea y tabulaciones múltiples para facilitar la búsqueda
-          const normalizedHtml = html.replace(/\s+/g, ' ');
+        const titleMatch = html.match(/<title>([\s\S]*?)<\/title>/i);
+        if (titleMatch) {
+          addLog(`TÍTULO DE LA PÁGINA: ${titleMatch[1].trim()}`);
+        }
 
-          // DEPURACIÓN EXTREMA: Buscar cualquier script que contenga la palabra video
-          const scriptMatch = normalizedHtml.match(/<script[^>]*>(.*?var video.*?)<\/script>/i);
-          if (scriptMatch) {
-            addLog(`SCRIPT ENCONTRADO: ${scriptMatch[1].substring(0, 150)}...`);
-          } else {
-            addLog(`No se encontró ningún <script> que contenga 'var video'`);
-          }
+        if (isCloudflareChallengeHtml(html)) {
+          addLog(`¡ALERTA! Bloqueo activo de Cloudflare detectado`, true);
+          throw new Error('La página devolvió un desafío anti-bot de Cloudflare');
+        }
 
-          // DEPURACIÓN EXTREMA: Buscar cualquier iframe
-          const allIframes = html.match(/<iframe[^>]+src=['"]([^'"]+)['"][^>]*>/gi);
-          if (allIframes) {
-            allIframes.forEach((iframe, i) => {
-               const srcMatch = iframe.match(/src=['"]([^'"]+)['"]/i);
-               if (srcMatch) addLog(`IFRAME [${i}] src: ${srcMatch[1]}`);
-            });
-          } else {
-            addLog(`No se encontraron iframes en el HTML`);
-          }
+        const normalizedHtml = html.replace(/\s+/g, ' ');
+        const scriptMatch = normalizedHtml.match(
+          /<script[^>]*>((?:(?!<\/script>).)*\bvar\s+video\b(?:(?!<\/script>).)*)<\/script>/i
+        );
+        if (scriptMatch) {
+          addLog(`SCRIPT ENCONTRADO: ${scriptMatch[1].substring(0, 150)}...`);
+        } else {
+          addLog(`No se encontró ningún <script> que contenga 'var video'`);
+        }
 
-          // Log para depuración: buscar exactamente cómo viene escrito video[1]
-          const rawVideoLine = normalizedHtml.match(/video\[1\][^;]+;/i);
-          if (rawVideoLine) {
-            addLog(`Línea video[1]: ${rawVideoLine[0].substring(0, 100)}`);
-          } else {
-            addLog(`La variable "video[1]" NO existe en el HTML descargado`);
-          }
+        const allIframes = html.match(/<iframe[^>]+src=['"]([^'"]+)['"][^>]*>/gi);
+        if (allIframes) {
+          allIframes.forEach((iframe, i) => {
+            const srcMatch = iframe.match(/src=['"]([^'"]+)['"]/i);
+            if (srcMatch) addLog(`IFRAME [${i}] src: ${srcMatch[1]}`);
+          });
+        }
 
-          if (targetServer.toLowerCase() === 'uqload') {
-            addLog(`Buscando enlace de redirección / iframe para Uqload...`);
-            
-            let uqlinkUrl = '';
-            let directUqloadUrl = '';
+        const rawVideoLine = normalizedHtml.match(/video\[1\][^;]+;/i);
+        if (rawVideoLine) {
+          addLog(`Línea video[1]: ${rawVideoLine[0].substring(0, 100)}`);
+        }
 
-            // 1. Buscar en variables video[N]
-            const videoMatches = Array.from(normalizedHtml.matchAll(/video\[(\d+)\]\s*=\s*['"]([^'"]+)['"]/gi));
-            for (const match of videoMatches) {
-              const vUrl = match[2].trim();
-              if (/uqlink\.php\?id=/i.test(vUrl)) {
-                uqlinkUrl = vUrl;
-                break;
-              }
-              if (/uqload\.[a-z0-9]+/i.test(vUrl)) {
-                directUqloadUrl = vUrl;
-                break;
-              }
-            }
+        const { urls, embedCandidatesCount } = await scrapePelisplusPlayerUrls({
+          html,
+          pageUrl: cleanUrl,
+          targetServer,
+          onLog: addLog,
+        });
 
-            // 2. Si hay tabs de servidor, buscar si Uqload está en alguna pestaña específica
-            if (!uqlinkUrl && !directUqloadUrl) {
-              const uqTabMatch = normalizedHtml.match(/<li[^>]*data-id=['"]?(\d+)['"]?[^>]*>\s*<a[^>]*>(?:Uqload|Uq)[^<]*<\/a>/i);
-              if (uqTabMatch) {
-                const tabId = uqTabMatch[1];
-                const videoTabMatch = normalizedHtml.match(new RegExp(`video\\[${tabId}\\]\\s*=\\s*['"]([^'"]+)['"]`, 'i'));
-                if (videoTabMatch) {
-                  const vUrl = videoTabMatch[1].trim();
-                  if (/uqlink\.php\?id=/i.test(vUrl)) {
-                    uqlinkUrl = vUrl;
-                  } else if (/uqload\.[a-z0-9]+/i.test(vUrl)) {
-                    directUqloadUrl = vUrl;
-                  }
-                }
-              }
-            }
-
-            // 3. Buscar en todo el HTML si no se encontró en video[N]
-            if (!uqlinkUrl && !directUqloadUrl) {
-              const uqlinkMatch = normalizedHtml.match(/(https?:\/\/[^\s'"`<>]+\/uqlink\.php\?id=[a-zA-Z0-9_-]+)/i) ||
-                                  normalizedHtml.match(/(\/\/[^\s'"`<>]+\/uqlink\.php\?id=[a-zA-Z0-9_-]+)/i) ||
-                                  normalizedHtml.match(/(\/uqlink\.php\?id=[a-zA-Z0-9_-]+)/i);
-              if (uqlinkMatch) {
-                uqlinkUrl = uqlinkMatch[1];
-              }
-            }
-
-            if (!uqlinkUrl && !directUqloadUrl) {
-              const directMatch = normalizedHtml.match(/(https?:\/\/uqload\.[a-z0-9]+\/(?:embed-|e\/)?[a-zA-Z0-9._-]+\.html)/i) ||
-                                  normalizedHtml.match(/<iframe[^>]+src=['"]([^'"]*uqload[^'"]*)['"]/i);
-              if (directMatch) {
-                directUqloadUrl = directMatch[1];
-              }
-            }
-
-            let uqloadEmbedUrl = directUqloadUrl;
-
-            if (uqlinkUrl) {
-              if (uqlinkUrl.startsWith('//')) {
-                uqlinkUrl = 'https:' + uqlinkUrl;
-              } else if (uqlinkUrl.startsWith('/')) {
-                uqlinkUrl = 'https://embed69.org' + uqlinkUrl;
-              }
-
-              addLog(`Redirección de Uqload encontrada: ${uqlinkUrl}. Descargando iframe...`);
-              
-              try {
-                const uqHtml = await fetchHTML(uqlinkUrl, url);
-                
-                const iframeMatch = uqHtml.match(/<iframe[^>]+src=['"]([^'"]*uqload[^'"]*)['"]/i);
-                if (iframeMatch) {
-                  uqloadEmbedUrl = iframeMatch[1];
-                } else {
-                  const directMatch = uqHtml.match(/(https?:\/\/uqload\.[a-z0-9]+\/(?:embed-|e\/)?[a-zA-Z0-9._-]+\.html)/i) ||
-                                      uqHtml.match(/<iframe[^>]+src=['"]([^'"]+)['"]/i);
-                  if (directMatch) {
-                    uqloadEmbedUrl = directMatch[1];
-                  }
-                }
-              } catch (e) {
-                console.warn('Error al descargar HTML de uqlink:', e);
-              }
-
-              // Fallback directo por ID si no se pudo extraer el iframe del HTML de redirección
-              if (!uqloadEmbedUrl) {
-                const idMatch = uqlinkUrl.match(/id=([a-zA-Z0-9_-]+)/i);
-                if (idMatch && idMatch[1]) {
-                  uqloadEmbedUrl = `https://uqload.vc/embed-${idMatch[1]}.html`;
-                  addLog(`Iframe Uqload generado a partir del ID: ${uqloadEmbedUrl}`);
-                }
-              }
-            }
-
-            if (uqloadEmbedUrl) {
-              if (uqloadEmbedUrl.startsWith('//')) {
-                uqloadEmbedUrl = 'https:' + uqloadEmbedUrl;
-              }
-              const formattedUrl = formatDoodstreamUrl(uqloadEmbedUrl, targetServer);
-              finalResults.push({ lat: formattedUrl });
-              addLog(`Éxito (uqload) - LAT: ${formattedUrl}`);
-              
-              setResults(finalResults);
-              addLog('Extracción finalizada exitosamente.');
-              setIsScraping(false);
-              return;
-            } else {
-              addLog(`No se encontró enlace directo de Uqload en la película, buscando en Embed69...`);
-            }
-          }
-
-          // Buscar la variable JavaScript que contiene el iframe de embed69
-          // Intento 1: Regex exacta del PHP original que dices que funciona
-          const phpRegexMatch = normalizedHtml.match(/video\[1\]\s*=\s*['"]([^'"]+)['"]/i);
-          let embedUrl = '';
-          
-          if (phpRegexMatch) {
-            embedUrl = phpRegexMatch[1];
-          }
-
-          // Intento 2: Buscar cualquier texto dentro de video[1] = '...' que contenga embed69
-          if (!embedUrl) {
-            const embed69Match = normalizedHtml.match(/video\[1\]\s*=\s*[^;]*?(https?:\/\/embed69[^'"`\s;]+)/i);
-            if (embed69Match) {
-              embedUrl = embed69Match[1];
-            }
-          }
-
-          // Intento 3: Acepta comillas simples, dobles, backticks o la variable inicio concatenada
-          if (!embedUrl) {
-            const videoMatch = normalizedHtml.match(/video\[1\]\s*=\s*(?:['"`]([^'"`]+)['"`]|inicio\s*\+\s*['"`]([^'"`]+)['"`]|['"`][^'"`]+['"`]\s*\+\s*['"`]([^'"`]+)['"`])/i);
-            if (videoMatch) {
-              embedUrl = videoMatch[1] || videoMatch[2] || videoMatch[3] || '';
-            }
-          }
-
-          if (!embedUrl) {
-            // Intento secundario más permisivo (busca URLs directas de embed69 dentro de video[1])
-            const fallbackMatch = normalizedHtml.match(/video\[1\]\s*=\s*[^;]*?(https?:\/\/embed69[^\s'"`]+)/i) || 
-                                  normalizedHtml.match(/video\[1\]\s*=\s*[^;]*?(\/f\/[^\s'"`]+)/i) ||
-                                  normalizedHtml.match(/video\[1\]\s*=\s*[^;]*?(\/v\/[^\s'"`]+)/i);
-            if (fallbackMatch) {
-              embedUrl = fallbackMatch[1];
-            }
-          }
-          
-          // Intento 3.5: A veces hay espacios, saltos de línea o tabulaciones extrañas entre video[1] y el valor
-          if (!embedUrl) {
-             const looseMatch = normalizedHtml.match(/video\[1\]\s*=\s*['"`]\s*([^'"`]+)\s*['"`]/i);
-             if (looseMatch) {
-               embedUrl = looseMatch[1].trim();
-             }
-          }
-          
-          // Tercer intento: A veces está en un iframe directamente en el HTML y no en la variable video[1]
-          if (!embedUrl) {
-            const iframeMatch = normalizedHtml.match(/<iframe[^>]+src=['"]([^'"]*embed69[^'"]*)['"]/i) ||
-                                normalizedHtml.match(/<iframe[^>]+src=['"]([^'"]*\/f\/[^'"]*)['"]/i) ||
-                                normalizedHtml.match(/<iframe[^>]+src=['"]([^'"]*\/v\/[^'"]*)['"]/i);
-            if (iframeMatch) {
-              embedUrl = iframeMatch[1];
-            }
-          }
-          
-          // Intento 3.5: Usar DOM Parser para buscar el iframe directamente (mucho más confiable para HTML malformado)
-          if (!embedUrl) {
-            const doc = new DOMParser().parseFromString(html, 'text/html');
-            const iframe = doc.querySelector('.video-html iframe, #video-content iframe, iframe[src*="embed69"]');
-            if (iframe) {
-              const src = iframe.getAttribute('src');
-              if (src) embedUrl = src;
-            }
-          }
-          
-          // Intento 4: Búsqueda cruda de cualquier URL de embed69 en el HTML (muy permisivo)
-          if (!embedUrl) {
-             const rawMatch = normalizedHtml.match(/(https?:\/\/embed69[^'"`\s<>]+)/i) || 
-                              normalizedHtml.match(/['"`](\/f\/[^'"`\s<>]+)['"`]/i);
-             if (rawMatch) {
-                embedUrl = rawMatch[1];
-             }
-          }
-
-        if (!embedUrl) {
+        if (embedCandidatesCount === 0 && !urls.lat && !urls.cast && !urls.sub) {
           addLog(`No se encontró iframe de embed69 en la página`, true);
           throw new Error('Iframe no encontrado');
         }
 
-        // Limpiar si trae comillas invertidas por error
-        embedUrl = embedUrl.replace(/`/g, '').trim();
-
-        // Si el embedUrl empieza con / (relativo), probablemente falta el dominio de embed69
-        if (embedUrl.startsWith('/f/') || embedUrl.startsWith('/v/')) {
-          embedUrl = 'https://embed69.org' + embedUrl;
-        } else if (embedUrl.startsWith('//')) {
-          embedUrl = 'https:' + embedUrl;
-        }
-
-        addLog(`Obteniendo reproductor Embed69...`);
-        
-        // Petición al iframe de embed69 (necesita referer de pelisplus para evitar 403 Forbidden)
-        const iframeHtml = await fetchHTML(embedUrl, url);
-
-        const parsedData = await parseAndDecryptEmbed69(iframeHtml, () => {
-          addLog(`Verificando encriptación PoW + AES...`);
-        });
-
-        if (!parsedData || parsedData.length === 0) {
-          addLog(`No se encontraron datos JSON en Embed69`, true);
-          throw new Error('Datos JSON no encontrados en Embed69');
-        }
-
-        let latUrl = null;
-        let castUrl = null;
-        let subUrl = null;
-
-        // El formato de dataLink es: [{ file_id: X, video_language: "ESP", sortedEmbeds: [{servername: "voe", link: "..."}, ...] }]
-        // Iteramos sobre los objetos principales de idioma
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        for (const langGroup of parsedData) {
-           const langName = String(langGroup.video_language || langGroup.lang || '').toUpperCase();
-           const embeds = langGroup.sortedEmbeds || [];
-
-           // Buscamos un enlace válido dentro de este idioma que coincida con el servidor seleccionado
-           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-           for (const server of embeds) {
-             if (!server.link) continue;
-             
-             // Filtrar por el servidor seleccionado (case insensitive)
-             if (String(server.servername).toLowerCase() !== targetServer.toLowerCase()) continue;
-             
-             try {
-                let cleanUrl = extractCleanUrlFromEmbedLink(server.link);
-                if (cleanUrl) {
-                   // Resolve Streamwish redirects
-                   if (String(server.servername).toLowerCase() === 'streamwish') {
-                       addLog(`Resolviendo redirección de Streamwish...`);
-                       cleanUrl = await resolveRedirect(cleanUrl);
-                   }
-                   
-                   cleanUrl = formatDoodstreamUrl(cleanUrl, targetServer || server.servername);
-                   
-                   // Clasificar por idioma basado en video_language
-                   if (langName === 'LAT' || langName === 'LATINO') {
-                     if (!latUrl) latUrl = cleanUrl;
-                   } else if (langName === 'ESP' || langName === 'CASTELLANO') {
-                     if (!castUrl) castUrl = cleanUrl;
-                   } else if (langName === 'SUB' || langName === 'SUBTITULADO') {
-                     if (!subUrl) subUrl = cleanUrl;
-                   } else {
-                     // Fallback si no identificamos
-                     if (!latUrl) latUrl = cleanUrl;
-                   }
-                }
-             } catch (e) {
-                console.error("Error procesando enlace de servidor", e);
-                addLog(`Error al procesar enlace para ${server.servername}: ${e instanceof Error ? e.message : 'Error desconocido'}`);
-             }
-           }
-        }
-
-        if (latUrl || castUrl || subUrl) {
-          finalResults.push({ lat: latUrl, cast: castUrl, sub: subUrl });
-          addLog(`Éxito (${targetServer}) - LAT: ${!!latUrl}, CAST: ${!!castUrl}, SUB: ${!!subUrl}`);
+        if (urls.lat || urls.cast || urls.sub) {
+          finalResults.push(urls);
+          addLog(
+            `Éxito (${targetServer}) - LAT: ${!!urls.lat}, CAST: ${!!urls.cast}, SUB: ${!!urls.sub}`
+          );
         } else {
           addLog(`No se encontraron videos válidos para el servidor '${targetServer}'`, true);
         }
@@ -429,7 +97,12 @@ export default function ScraperMoviesPelisplus() {
       }
 
       setResults(finalResults);
-      addLog('Extracción finalizada exitosamente.');
+      addLog(
+        finalResults.length > 0
+          ? 'Extracción finalizada exitosamente.'
+          : 'Extracción finalizada sin enlaces válidos.',
+        finalResults.length === 0
+      );
     } catch (error) {
       addLog(`Error crítico: ${error instanceof Error ? error.message : 'No se pudo completar la extracción'}`, true);
     } finally {

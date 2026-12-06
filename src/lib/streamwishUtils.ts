@@ -129,12 +129,14 @@ export function subscribeStreamwishConfig(callback: (baseUrl: string) => void): 
             inMemoryBaseUrl = normalized;
             try {
               localStorage.setItem(STORAGE_KEY, normalized);
-            } catch {}
+            } catch {
+              // Ignore localStorage access errors
+            }
             callback(normalized);
           }
         }, (err) => {
           // Si Firebase no tiene permisos públicos de lectura, usamos la configuración local sin saturar la consola
-          if (err && (err.message?.includes('permission_denied') || (err as any).code === 'PERMISSION_DENIED')) {
+          if (err && (err.message?.includes('permission_denied') || (err as { code?: string }).code === 'PERMISSION_DENIED')) {
             return;
           }
           console.warn('Error leyendo Streamwish config de Firebase:', err);
@@ -165,7 +167,7 @@ export function isStreamwishUrlOrServer(url?: string | null, serverName?: string
   if (!url || typeof url !== 'string') return false;
   const trimmed = url.trim();
 
-  return /(?:streamwish\.[a-z0-9-]+|embedwish\.[a-z0-9-]+|wishembed\.[a-z0-9-]+|awish\.[a-z0-9-]+|mwish\.[a-z0-9-]+|swishsrv\.[a-z0-9-]+|filelions\.[a-z0-9-]+|hgcloud\.[a-z0-9-]+)/i.test(trimmed);
+  return /(?:streamwish\.[a-z0-9-]+|embedwish\.[a-z0-9-]+|wishembed\.[a-z0-9-]+|awish\.[a-z0-9-]+|mwish\.[a-z0-9-]+|swishsrv\.[a-z0-9-]+|filelions\.[a-z0-9-]+|hgcloud\.[a-z0-9-]+|hglink\.[a-z0-9-]+)/i.test(trimmed);
 }
 
 /**

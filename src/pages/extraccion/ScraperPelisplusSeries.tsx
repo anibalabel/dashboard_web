@@ -1,15 +1,15 @@
 import { useState, FormEvent } from 'react';
 import { Search, Loader2, PlayCircle, AlertCircle, Terminal, Copy, Check, CheckCircle } from 'lucide-react';
 import { copyToClipboard } from '@/lib/clipboard';
-import { formatDoodstreamUrl } from '@/lib/doodstreamUtils';
-import { parseAndDecryptEmbed69, extractCleanUrlFromEmbedLink } from '@/lib/embed69Utils';
-import { getProxyUrl } from '@/lib/proxy';
-
-interface EpisodeLink {
-  season: number;
-  episode: number;
-  url: string;
-}
+import { isCloudflareChallengeHtml } from '@/lib/embed69Utils';
+import {
+  fetchPelisplusBzHtml,
+  parsePelisplusDirectEpisodeUrl,
+  parsePelisplusEpisodeResponse,
+  parsePelisplusSeriesEpisodes,
+  PelisplusEpisodeLink,
+  scrapePelisplusPlayerUrls,
+} from '@/lib/pelisplusBzUtils';
 
 interface ScrapedResult {
   season: number;
@@ -17,44 +17,6 @@ interface ScrapedResult {
   lat?: string | null;
   cast?: string | null;
   sub?: string | null;
-}
-
-const powCache = new Map<string, Uint8Array>();
-
-async function sha256(str: string) {
-  const buf = new TextEncoder().encode(str);
-  const hash = await window.crypto.subtle.digest('SHA-256', buf);
-  return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
-}
-
-async function solvePoW(challenge: string, difficulty: number, salt: string) {
-  if (powCache.has(challenge)) return powCache.get(challenge);
-  const prefix = '0'.repeat(difficulty);
-  let nonce = 0;
-  while (true) {
-    const hash = await sha256(challenge + nonce);
-    if (hash.startsWith(prefix)) {
-      const keyHash = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(challenge + nonce + salt));
-      const aesKey = new Uint8Array(keyHash);
-      powCache.set(challenge, aesKey);
-      return aesKey;
-    }
-    nonce++;
-    if (nonce > 500000) return null;
-  }
-}
-
-async function decryptAES(encryptedBase64: string, aesKey: Uint8Array) {
-  try {
-    const raw = Uint8Array.from(atob(encryptedBase64), c => c.charCodeAt(0));
-    const iv = raw.slice(0, 16);
-    const ciphertext = raw.slice(16);
-    const key = await window.crypto.subtle.importKey('raw', aesKey.slice(0, 32), { name: 'AES-CBC' }, false, ['decrypt']);
-    const decrypted = await window.crypto.subtle.decrypt({ name: 'AES-CBC', iv: iv }, key, ciphertext);
-    return new TextDecoder().decode(decrypted);
-  } catch (e) {
-    return encryptedBase64;
-  }
 }
 
 export default function ScraperPelisplusSeries() {
@@ -71,30 +33,6 @@ export default function ScraperPelisplusSeries() {
     setLogs(prev => [...prev, { msg, isError }]);
   };
 
-  const fetchHTML = async (targetUrl: string, refererUrl?: string) => {
-    // Usar proxy
-    const proxy = getProxyUrl(targetUrl, refererUrl ? { referer: refererUrl } : undefined);
-    try {
-      const res = await fetch(proxy);
-      if (!res.ok) throw new Error(`Error ${res.status} al conectar con proxy local`);
-      return await res.text();
-    } catch (error) {
-      console.error('Error en proxy local:', error);
-      throw error;
-    }
-  };
-
-  const resolveRedirect = async (targetUrl: string) => {
-    try {
-      const res = await fetch(getProxyUrl(targetUrl, { resolveRedirect: true }));
-      if (!res.ok) return targetUrl;
-      const data = await res.json();
-      return data.finalUrl || targetUrl;
-    } catch {
-      return targetUrl;
-    }
-  };
-
   const handleScrape = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!url) return;
@@ -107,448 +45,95 @@ export default function ScraperPelisplusSeries() {
       const cleanUrl = url.split('#')[0].trim();
       addLog(`Iniciando petición a: ${cleanUrl}`);
 
-      const epLinks: EpisodeLink[] = [];
+      const epLinks: PelisplusEpisodeLink[] = [];
+      const directEp = parsePelisplusDirectEpisodeUrl(cleanUrl);
 
-      // Validar si la URL ingresada es directamente la de un episodio clásico
-      const isDirectEpisode =
-        cleanUrl.match(/-(\d+)x(\d+)(?:\/|$)/i) ||
-        cleanUrl.match(/\/temporada\/(\d+)\/capitulo\/(\d+)(?:\/|$)/i) ||
-        cleanUrl.match(/-temporada-(\d+)-episodio-(\d+)(?:\/|$)/i) ||
-        cleanUrl.match(/\/episodio\/(\d+)\/(\d+)(?:\/|$)/i);
-
-      if (isDirectEpisode) {
-        const s = parseInt(isDirectEpisode[1], 10);
-        const e = parseInt(isDirectEpisode[2], 10);
-        epLinks.push({ season: s, episode: e, url: cleanUrl });
-        addLog(`Se detectó URL directa de episodio: S${s}xE${e}`);
+      if (directEp) {
+        epLinks.push(directEp);
+        addLog(`Se detectó URL directa de episodio: S${directEp.season}xE${directEp.episode}`);
       } else {
-        // 1. Descarga del HTML de la serie
-        const html = await fetchHTML(cleanUrl);
-        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const html = await fetchPelisplusBzHtml(cleanUrl);
+        if (isCloudflareChallengeHtml(html)) {
+          addLog('¡ALERTA! Bloqueo activo de Cloudflare detectado', true);
+          throw new Error('La página devolvió un desafío anti-bot de Cloudflare');
+        }
 
         addLog('Buscando temporadas y episodios en el HTML...');
+        const parsedSeries = parsePelisplusSeriesEpisodes(html, cleanUrl);
+        epLinks.push(...parsedSeries.episodes);
 
-        // 2. Detectar endpoint dinámico de episodios (nuevo sistema Pelisplus SPA)
-        const episodeArea = doc.querySelector('#episode-area');
-        let endpoint = episodeArea?.getAttribute('data-endpoint') || '';
-        if (!endpoint) {
-          const endpointMatch =
-            html.match(/id=["']episode-area["'][^>]*data-endpoint=["']([^"']+)["']/i) ||
-            html.match(/data-endpoint=["']([^"']+)["']/i);
-          if (endpointMatch) {
-            endpoint = endpointMatch[1];
-          } else {
-            endpoint = `${cleanUrl.replace(/\/+$/, '')}/episodio`;
-          }
-        }
-        if (endpoint.startsWith('/')) {
-          endpoint = new URL(endpoint, cleanUrl).href;
-        }
-
-        // 3. Extraer episodios modernos (enlaces con data-season, data-episode o clase episode-link)
-        const modernLinks = Array.from(
-          doc.querySelectorAll<HTMLAnchorElement>(
-            'a[data-episode-link], a.episode-link, a[data-season][data-episode], .tab-pane a[href*="#s"], .tab-content a[href*="#s"], .VideoPlayer ~ .tab-content a'
-          )
-        );
-
-        modernLinks.forEach(a => {
-          let s = parseInt(a.getAttribute('data-season') || '', 10);
-          let e = parseInt(a.getAttribute('data-episode') || '', 10);
-          const href = a.getAttribute('href') || '';
-
-          if (isNaN(s) || s <= 0) {
-            const hashMatch = href.match(/#s(\d+)-e(\d+)/i);
-            if (hashMatch) {
-              s = parseInt(hashMatch[1], 10);
-              if (isNaN(e) || e <= 0) e = parseInt(hashMatch[2], 10);
-            }
-          }
-
-          if (isNaN(s) || s <= 0) {
-            const pane = a.closest('.tab-pane, [id^="temporada-"]');
-            const paneId = pane?.getAttribute('id') || '';
-            const tempMatch = paneId.match(/temporada-(\d+)/i);
-            if (tempMatch) s = parseInt(tempMatch[1], 10);
-          }
-
-          if (isNaN(s) || s <= 0) {
-            const textMatch = (a.textContent || '').match(/T(\d+)\s*-\s*E(\d+)/i);
-            if (textMatch) {
-              s = parseInt(textMatch[1], 10);
-              if (isNaN(e) || e <= 0) e = parseInt(textMatch[2], 10);
-            }
-          }
-
-          if (isNaN(e) || e <= 0) {
-            const textMatch = (a.textContent || '').match(/(?:E|Episodio|Cap[ií]tulo)\s*(\d+)/i);
-            if (textMatch) e = parseInt(textMatch[1], 10);
-          }
-
-          if (s > 0 && e > 0) {
-            if (!epLinks.some(ep => ep.season === s && ep.episode === e)) {
-              epLinks.push({
-                season: s,
-                episode: e,
-                url: `${endpoint}/${s}/${e}`
-              });
-            }
-          }
-        });
-
-        // 4. Fallback: buscar enlaces clásicos con href conteniendo /episodio/ o /capitulo/
-        if (epLinks.length === 0) {
-          const legacyLinks = Array.from(doc.querySelectorAll<HTMLAnchorElement>('a[href*="/episodio/"], a[href*="/capitulo/"]'));
-          legacyLinks.forEach(a => {
-            const href = a.getAttribute('href') || '';
-            if (!href) return;
-
-            const fullUrl = href.startsWith('http') ? href : new URL(href, cleanUrl).href;
-
-            const match1 = fullUrl.match(/-(\d+)x(\d+)(?:\/|$)/i);
-            const match2 = fullUrl.match(/\/temporada\/(\d+)\/capitulo\/(\d+)(?:\/|$)/i);
-            const match3 = fullUrl.match(/-temporada-(\d+)-episodio-(\d+)(?:\/|$)/i);
-
-            let s = 0, e = 0;
-            if (match1) {
-              s = parseInt(match1[1], 10);
-              e = parseInt(match1[2], 10);
-            } else if (match2) {
-              s = parseInt(match2[1], 10);
-              e = parseInt(match2[2], 10);
-            } else if (match3) {
-              s = parseInt(match3[1], 10);
-              e = parseInt(match3[2], 10);
-            }
-
-            if (s > 0 && e > 0) {
-              if (!epLinks.some(ep => ep.season === s && ep.episode === e)) {
-                epLinks.push({ season: s, episode: e, url: fullUrl });
-              }
-            }
-          });
-        }
-
-        // 5. Fallback adicional con Regex directamente sobre el HTML crudo
-        if (epLinks.length === 0) {
-          const hashMatches = Array.from(html.matchAll(/href=["']#s(\d+)-e(\d+)["']/gi));
-          for (const m of hashMatches) {
-            const s = parseInt(m[1], 10);
-            const e = parseInt(m[2], 10);
-            if (s > 0 && e > 0 && !epLinks.some(x => x.season === s && x.episode === e)) {
-              epLinks.push({ season: s, episode: e, url: `${endpoint}/${s}/${e}` });
-            }
-          }
-
-          const dataMatches = Array.from(html.matchAll(/data-season=["'](\d+)["'][^>]*data-episode=["'](\d+)["']/gi));
-          for (const m of dataMatches) {
-            const s = parseInt(m[1], 10);
-            const e = parseInt(m[2], 10);
-            if (s > 0 && e > 0 && !epLinks.some(x => x.season === s && x.episode === e)) {
-              epLinks.push({ season: s, episode: e, url: `${endpoint}/${s}/${e}` });
-            }
-          }
+        if (parsedSeries.seasons.length > 0) {
+          addLog(`Temporadas encontradas: ${parsedSeries.seasons.join(', ')} (Total: ${epLinks.length} episodios detectados)`);
         }
       }
 
-      // Loggear temporadas detectadas
-      const seasonsFound = Array.from(new Set(epLinks.map(ep => ep.season))).sort((a, b) => a - b);
-      if (seasonsFound.length > 0) {
-        addLog(`Temporadas encontradas: ${seasonsFound.join(', ')} (Total: ${epLinks.length} episodios detectados)`);
-      }
-
-      // Filtrar por temporada específica y límite
       let filtered = epLinks;
       if (targetSeason) {
         filtered = filtered.filter(ep => ep.season === Number(targetSeason));
         addLog(`Filtrado por Temporada ${targetSeason}: ${filtered.length} episodios.`);
       }
-      filtered.sort((a, b) => a.season === b.season ? a.episode - b.episode : a.season - b.season);
+      filtered.sort((a, b) => (a.season === b.season ? a.episode - b.episode : a.season - b.season));
       if (limit) {
         filtered = filtered.slice(0, Number(limit));
         addLog(`Límite aplicado: ${filtered.length} episodios.`);
       }
 
+      if (filtered.length === 0) {
+        addLog('No se encontraron episodios para procesar en la URL proporcionada.', true);
+        setResults([]);
+        addLog('Extracción finalizada sin enlaces válidos.', true);
+        return;
+      }
+
       addLog(`Se procesarán ${filtered.length} episodios con el servidor '${targetServer.toUpperCase()}'.`);
 
-      // 6. Loop para obtener iframes y enlaces finales
       const finalResults: ScrapedResult[] = [];
 
       for (const ep of filtered) {
-        addLog(`Procesando S${ep.season}xE${ep.episode}...`);
+        const epLabel = `S${ep.season}xE${ep.episode}`;
+        addLog(`Procesando ${epLabel}...`);
         try {
-          const epRaw = await fetchHTML(ep.url, cleanUrl);
-
-          // Si el endpoint devolvió JSON (API interna de Pelisplus), extraemos el HTML
-          let epHtml = epRaw;
-          try {
-            const parsedJson = JSON.parse(epRaw);
-            if (parsedJson && parsedJson.data && parsedJson.data.html) {
-              epHtml = parsedJson.data.html;
-            }
-          } catch {
-            // Es HTML plano (diseño tradicional)
-          }
-
-          // Normalizar el HTML eliminando saltos de línea y tabulaciones múltiples
-          const normalizedHtml = epHtml.replace(/\s+/g, ' ');
-
-          // Extraer todos los data-src presentes en los servidores del episodio
-          const dataSrcList = Array.from(epHtml.matchAll(/data-src=['"]([^'"]+)['"]/gi)).map(m => m[1].trim());
-
-          if (targetServer.toLowerCase() === 'uqload') {
-            addLog(`Buscando enlace de redirección / iframe para Uqload en S${ep.season}xE${ep.episode}...`);
-            
-            let uqlinkUrl = '';
-            let directUqloadUrl = '';
-
-            // 0. Revisar data-src directo de Uqload
-            const uqDataSrc = dataSrcList.find(s => /uqload\.[a-z0-9]+/i.test(s));
-            if (uqDataSrc) {
-              directUqloadUrl = uqDataSrc;
-            }
-
-            // 1. Buscar en variables video[N]
-            if (!directUqloadUrl) {
-              const videoMatches = Array.from(normalizedHtml.matchAll(/video\[(\d+)\]\s*=\s*['"]([^'"]+)['"]/gi));
-              for (const match of videoMatches) {
-                const vUrl = match[2].trim();
-                if (/uqlink\.php\?id=/i.test(vUrl)) {
-                  uqlinkUrl = vUrl;
-                  break;
-                }
-                if (/uqload\.[a-z0-9]+/i.test(vUrl)) {
-                  directUqloadUrl = vUrl;
-                  break;
-                }
-              }
-            }
-
-            // 2. Si hay tabs de servidor, buscar si Uqload está en alguna pestaña específica
-            if (!uqlinkUrl && !directUqloadUrl) {
-              const uqTabMatch = normalizedHtml.match(/<li[^>]*data-id=['"]?(\d+)['"]?[^>]*>\s*<a[^>]*>(?:Uqload|Uq)[^<]*<\/a>/i);
-              if (uqTabMatch) {
-                const tabId = uqTabMatch[1];
-                const videoTabMatch = normalizedHtml.match(new RegExp(`video\\[${tabId}\\]\\s*=\\s*['"]([^'"]+)['"]`, 'i'));
-                if (videoTabMatch) {
-                  const vUrl = videoTabMatch[1].trim();
-                  if (/uqlink\.php\?id=/i.test(vUrl)) {
-                    uqlinkUrl = vUrl;
-                  } else if (/uqload\.[a-z0-9]+/i.test(vUrl)) {
-                    directUqloadUrl = vUrl;
-                  }
-                }
-              }
-            }
-
-            // 3. Buscar en todo el HTML si no se encontró en video[N]
-            if (!uqlinkUrl && !directUqloadUrl) {
-              const uqlinkMatch = normalizedHtml.match(/(https?:\/\/[^\s'"`<>]+\/uqlink\.php\?id=[a-zA-Z0-9_-]+)/i) ||
-                                  normalizedHtml.match(/(\/\/[^\s'"`<>]+\/uqlink\.php\?id=[a-zA-Z0-9_-]+)/i) ||
-                                  normalizedHtml.match(/(\/uqlink\.php\?id=[a-zA-Z0-9_-]+)/i);
-              if (uqlinkMatch) {
-                uqlinkUrl = uqlinkMatch[1];
-              }
-            }
-
-            if (!uqlinkUrl && !directUqloadUrl) {
-              const directMatch = normalizedHtml.match(/(https?:\/\/uqload\.[a-z0-9]+\/(?:embed-|e\/)?[a-zA-Z0-9._-]+\.html)/i) ||
-                                  normalizedHtml.match(/<iframe[^>]+src=['"]([^'"]*uqload[^'"]*)['"]/i);
-              if (directMatch) {
-                directUqloadUrl = directMatch[1];
-              }
-            }
-
-            let uqloadEmbedUrl = directUqloadUrl;
-
-            if (uqlinkUrl) {
-              if (uqlinkUrl.startsWith('//')) {
-                uqlinkUrl = 'https:' + uqlinkUrl;
-              } else if (uqlinkUrl.startsWith('/')) {
-                uqlinkUrl = 'https://embed69.org' + uqlinkUrl;
-              }
-
-              addLog(`Redirección de Uqload encontrada: ${uqlinkUrl}. Descargando iframe...`);
-              
-              try {
-                const uqHtml = await fetchHTML(uqlinkUrl, ep.url);
-                
-                const iframeMatch = uqHtml.match(/<iframe[^>]+src=['"]([^'"]*uqload[^'"]*)['"]/i);
-                if (iframeMatch) {
-                  uqloadEmbedUrl = iframeMatch[1];
-                } else {
-                  const directMatch = uqHtml.match(/(https?:\/\/uqload\.[a-z0-9]+\/(?:embed-|e\/)?[a-zA-Z0-9._-]+\.html)/i) ||
-                                      uqHtml.match(/<iframe[^>]+src=['"]([^'"]+)['"]/i);
-                  if (directMatch) {
-                    uqloadEmbedUrl = directMatch[1];
-                  }
-                }
-              } catch (e) {
-                console.warn('Error al descargar HTML de uqlink:', e);
-              }
-
-              // Fallback directo por ID si no se pudo extraer el iframe del HTML de redirección
-              if (!uqloadEmbedUrl) {
-                const idMatch = uqlinkUrl.match(/id=([a-zA-Z0-9_-]+)/i);
-                if (idMatch && idMatch[1]) {
-                  uqloadEmbedUrl = `https://uqload.vc/embed-${idMatch[1]}.html`;
-                  addLog(`Iframe Uqload generado a partir del ID: ${uqloadEmbedUrl}`);
-                }
-              }
-            }
-
-            if (uqloadEmbedUrl) {
-              if (uqloadEmbedUrl.startsWith('//')) {
-                uqloadEmbedUrl = 'https:' + uqloadEmbedUrl;
-              }
-              const formattedUrl = formatDoodstreamUrl(uqloadEmbedUrl, targetServer);
-              finalResults.push({ season: ep.season, episode: ep.episode, lat: formattedUrl });
-              addLog(`Éxito S${ep.season}xE${ep.episode} (uqload) - LAT: ${formattedUrl}`);
-              continue;
-            } else {
-              addLog(`No se encontró enlace directo de Uqload en S${ep.season}xE${ep.episode}, buscando en Embed69...`);
-            }
-          }
-
-          // Buscar la variable JavaScript o atributo que contiene el iframe de Embed69
-          let embedUrl = dataSrcList.find(s => /embed69/i.test(s) || /^\/(?:f|v)\//i.test(s)) || '';
-
-          // Intento 1: Regex exacta del PHP original
-          if (!embedUrl) {
-            const phpRegexMatch = normalizedHtml.match(/video\[1\]\s*=\s*['"]([^'"]+)['"]/i);
-            if (phpRegexMatch) embedUrl = phpRegexMatch[1];
-          }
-
-          // Intento 2: Buscar cualquier texto dentro de video[1] = '...' que contenga embed69
-          if (!embedUrl) {
-            const embed69Match = normalizedHtml.match(/video\[1\]\s*=\s*[^;]*?(https?:\/\/embed69[^'"`\s;]+)/i);
-            if (embed69Match) embedUrl = embed69Match[1];
-          }
-
-          // Intento 3: Acepta comillas simples, dobles, backticks o concatenación
-          if (!embedUrl) {
-            const videoMatch = normalizedHtml.match(/video\[1\]\s*=\s*(?:['"`]([^'"`]+)['"`]|inicio\s*\+\s*['"`]([^'"`]+)['"`]|['"`][^'"`]+['"`]\s*\+\s*['"`]([^'"`]+)['"`])/i);
-            if (videoMatch) embedUrl = videoMatch[1] || videoMatch[2] || videoMatch[3] || '';
-          }
-
-          if (!embedUrl) {
-            const fallbackMatch = normalizedHtml.match(/video\[1\]\s*=\s*[^;]*?(https?:\/\/embed69[^\s'"`]+)/i) || 
-                                  normalizedHtml.match(/video\[1\]\s*=\s*[^;]*?(\/f\/[^\s'"`]+)/i) ||
-                                  normalizedHtml.match(/video\[1\]\s*=\s*[^;]*?(\/v\/[^\s'"`]+)/i);
-            if (fallbackMatch) embedUrl = fallbackMatch[1];
-          }
-
-          if (!embedUrl) {
-            const looseMatch = normalizedHtml.match(/video\[1\]\s*=\s*['"`]\s*([^'"`]+)\s*['"`]/i);
-            if (looseMatch) embedUrl = looseMatch[1].trim();
-          }
-
-          if (!embedUrl) {
-            const iframeMatch = normalizedHtml.match(/<iframe[^>]+src=['"]([^'"]*embed69[^'"]*)['"]/i) ||
-                                normalizedHtml.match(/<iframe[^>]+src=['"]([^'"]*\/f\/[^'"]*)['"]/i) ||
-                                normalizedHtml.match(/<iframe[^>]+src=['"]([^'"]*\/v\/[^'"]*)['"]/i);
-            if (iframeMatch) embedUrl = iframeMatch[1];
-          }
-
-          if (!embedUrl) {
-            const doc = new DOMParser().parseFromString(epHtml, 'text/html');
-            const iframe = doc.querySelector('.video-html iframe, #video-content iframe, iframe[src*="embed69"]');
-            if (iframe) {
-              const src = iframe.getAttribute('src');
-              if (src) embedUrl = src;
-            }
-          }
-
-          if (!embedUrl && dataSrcList.length > 0) {
-            embedUrl = dataSrcList[0];
-          }
-
-          if (!embedUrl) {
-            const rawMatch = normalizedHtml.match(/(https?:\/\/embed69[^'"`\s<>]+)/i) || 
-                             normalizedHtml.match(/['"`](\/f\/[^'"`\s<>]+)['"`]/i);
-            if (rawMatch) embedUrl = rawMatch[1];
-          }
-
-          if (!embedUrl) {
-            addLog(`No se encontró iframe de embed69 en S${ep.season}xE${ep.episode}`, true);
+          const epRaw = await fetchPelisplusBzHtml(ep.url, cleanUrl);
+          if (isCloudflareChallengeHtml(epRaw)) {
+            addLog(`Bloqueo activo de Cloudflare en ${epLabel}`, true);
             continue;
           }
 
-          // Limpiar si trae comillas invertidas por error
-          embedUrl = embedUrl.replace(/`/g, '').trim();
-
-          if (embedUrl.startsWith('/f/') || embedUrl.startsWith('/v/')) {
-            embedUrl = 'https://embed69.org' + embedUrl;
-          } else if (embedUrl.startsWith('//')) {
-            embedUrl = 'https:' + embedUrl;
-          }
-
-          addLog(`Obteniendo reproductor Embed69 para S${ep.season}xE${ep.episode}...`);
-          
-          // Petición al iframe de embed69 (necesita referer de pelisplus para evitar 403 Forbidden)
-          const iframeHtml = await fetchHTML(embedUrl, ep.url || cleanUrl);
-
-          const parsedData = await parseAndDecryptEmbed69(iframeHtml, (stepMsg) => {
-            addLog(`S${ep.season}xE${ep.episode}: ${stepMsg || 'Descifrando PoW + AES...'}`);
+          const { html: epHtml, serverUrls } = parsePelisplusEpisodeResponse(epRaw);
+          const { urls, embedCandidatesCount } = await scrapePelisplusPlayerUrls({
+            html: epHtml,
+            pageUrl: ep.url || cleanUrl,
+            targetServer,
+            extraServerUrls: serverUrls,
+            onLog: addLog,
+            labelPrefix: epLabel,
           });
 
-          if (!parsedData || parsedData.length === 0) {
-            addLog(`No se encontraron datos de video en Embed69 S${ep.season}xE${ep.episode}`, true);
+          if (embedCandidatesCount === 0 && !urls.lat && !urls.cast && !urls.sub) {
+            addLog(`No se encontró iframe de embed69 en ${epLabel}`, true);
             continue;
           }
 
-          let latUrl = null;
-          let castUrl = null;
-          let subUrl = null;
-
-          for (const langGroup of parsedData) {
-            const langName = String(langGroup.video_language || langGroup.lang || '').toUpperCase();
-            const embeds = langGroup.sortedEmbeds || [];
-
-            for (const server of embeds) {
-              if (!server.link) continue;
-              if (String(server.servername).toLowerCase() !== targetServer.toLowerCase()) continue;
-
-              try {
-                let cleanUrl = extractCleanUrlFromEmbedLink(server.link);
-                if (cleanUrl) {
-                  if (String(server.servername).toLowerCase() === 'streamwish') {
-                    addLog(`Resolviendo redirección de Streamwish...`);
-                    cleanUrl = await resolveRedirect(cleanUrl);
-                  }
-
-                  cleanUrl = formatDoodstreamUrl(cleanUrl, targetServer || server.servername);
-
-                  if (langName === 'LAT' || langName === 'LATINO') {
-                    if (!latUrl) latUrl = cleanUrl;
-                  } else if (langName === 'ESP' || langName === 'CASTELLANO') {
-                    if (!castUrl) castUrl = cleanUrl;
-                  } else if (langName === 'SUB' || langName === 'SUBTITULADO') {
-                    if (!subUrl) subUrl = cleanUrl;
-                  } else {
-                    if (!latUrl) latUrl = cleanUrl;
-                  }
-                }
-              } catch (e) {
-                console.error("Error procesando enlace de servidor", e);
-                addLog(`Error al procesar enlace para ${server.servername}: ${e instanceof Error ? e.message : 'Error desconocido'}`);
-              }
-            }
-          }
-
-          if (latUrl || castUrl || subUrl) {
-            finalResults.push({ season: ep.season, episode: ep.episode, lat: latUrl, cast: castUrl, sub: subUrl });
-            addLog(`Éxito S${ep.season}xE${ep.episode} (${targetServer}) - LAT: ${!!latUrl}, CAST: ${!!castUrl}, SUB: ${!!subUrl}`);
+          if (urls.lat || urls.cast || urls.sub) {
+            finalResults.push({ season: ep.season, episode: ep.episode, ...urls });
+            addLog(
+              `Éxito ${epLabel} (${targetServer}) - LAT: ${!!urls.lat}, CAST: ${!!urls.cast}, SUB: ${!!urls.sub}`
+            );
           } else {
-            addLog(`No se encontraron videos válidos para el servidor '${targetServer}' en S${ep.season}xE${ep.episode}`, true);
+            addLog(`No se encontraron videos válidos para el servidor '${targetServer}' en ${epLabel}`, true);
           }
         } catch (err) {
-          addLog(`Error al procesar S${ep.season}xE${ep.episode}: ${err instanceof Error ? err.message : 'Error desconocido'}`, true);
+          addLog(`Error al procesar ${epLabel}: ${err instanceof Error ? err.message : 'Error desconocido'}`, true);
         }
       }
 
       setResults(finalResults);
-      addLog('Extracción finalizada exitosamente.');
+      addLog(
+        finalResults.length > 0
+          ? 'Extracción finalizada exitosamente.'
+          : 'Extracción finalizada sin enlaces válidos.',
+        finalResults.length === 0
+      );
     } catch (error) {
       addLog(`Error crítico: ${error instanceof Error ? error.message : 'No se pudo completar la extracción'}`, true);
     } finally {
