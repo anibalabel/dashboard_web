@@ -1733,6 +1733,124 @@ async function handleProxy(request: Request): Promise<Response> {
   }
 }
 
+const UQLOAD_WORKER_BASE = 'https://uqload.vc/api';
+const UQLOAD_ALLOWED_ENDPOINTS = new Set([
+  'account/info',
+  'account/stats',
+  'upload/server',
+  'upload/url',
+  'file/info',
+  'file/edit',
+  'file/list',
+  'file/direct_link',
+  'file/clone',
+  'file/delete',
+  'file/deleted',
+  'file/dmca',
+  'file/encodings',
+  'file/url_uploads',
+  'file/url_actions',
+  'folder/list',
+  'folder/create',
+  'folder/edit',
+  'folder/delete',
+]);
+
+async function handleUqloadWorker(
+  request: Request,
+  route: string,
+  searchParams: URLSearchParams,
+  env: WorkerEnv
+): Promise<Response> {
+  const apiKey = String(env.API_key_uqload || env.API_KEY_UQLOAD || '').trim();
+  if (!apiKey) {
+    return jsonResponse(500, {
+      status: 500,
+      msg: 'Falta configurar la variable de entorno API_key_uqload',
+      error: 'Falta configurar la variable de entorno API_key_uqload',
+    });
+  }
+
+  if (route === '/uqload/upload' || route === '/uqload/sub') {
+    if (request.method !== 'POST') {
+      return jsonResponse(405, { status: 405, msg: 'Método no permitido' });
+    }
+    const contentType = request.headers.get('content-type') || '';
+    const bMatch = contentType.match(/boundary=(?:"([^"]+)"|([^;\s]+))/i);
+    const boundary = (bMatch?.[1] || bMatch?.[2] || '').trim();
+    if (!boundary || !request.body) {
+      return jsonResponse(400, { status: 400, msg: 'Se esperaba multipart/form-data válido' });
+    }
+
+    let targetUrl = `${UQLOAD_WORKER_BASE}/upload/sub`;
+    if (route === '/uqload/upload') {
+      const srvRes = await fetch(`${UQLOAD_WORKER_BASE}/upload/server?key=${encodeURIComponent(apiKey)}`);
+      const srvJson = (await srvRes.json().catch(() => null)) as { result?: string; msg?: string } | null;
+      if (!srvJson?.result || !/^https?:\/\//i.test(srvJson.result)) {
+        return jsonResponse(502, { status: 502, msg: srvJson?.msg || 'No se pudo obtener servidor de subida' });
+      }
+      targetUrl = srvJson.result;
+    }
+
+    const keyPart = new TextEncoder().encode(
+      `--${boundary}\r\nContent-Disposition: form-data; name="key"\r\n\r\n${apiKey}\r\n`
+    );
+    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+    const writer = writable.getWriter();
+    void (async () => {
+      try {
+        await writer.write(keyPart);
+        const reader = request.body!.getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) await writer.write(value);
+        }
+        await writer.close();
+      } catch (e) {
+        await writer.abort(e);
+      }
+    })();
+
+    const headers: Record<string, string> = { 'Content-Type': contentType };
+    const origLen = Number(request.headers.get('content-length'));
+    if (Number.isFinite(origLen) && origLen >= 0) {
+      headers['Content-Length'] = String(origLen + keyPart.byteLength);
+    }
+
+    const upstream = await fetch(targetUrl, {
+      method: 'POST',
+      headers,
+      body: readable,
+    });
+    const text = await upstream.text();
+    return new Response(text, {
+      status: upstream.status,
+      headers: { ...CORS_HEADERS, 'Content-Type': upstream.headers.get('content-type') || 'application/json' },
+    });
+  }
+
+  const endpoint = (searchParams.get('endpoint') || '').replace(/^\/+|\/+$/g, '');
+  if (!UQLOAD_ALLOWED_ENDPOINTS.has(endpoint)) {
+    return jsonResponse(400, { status: 400, msg: 'Endpoint de Uqload no permitido o faltante' });
+  }
+
+  const upstreamUrl = new URL(`${UQLOAD_WORKER_BASE}/${endpoint}`);
+  upstreamUrl.searchParams.set('key', apiKey);
+  searchParams.forEach((v, k) => {
+    const low = k.toLowerCase();
+    if (low === 'endpoint' || low === 'key') return;
+    upstreamUrl.searchParams.set(k, v);
+  });
+
+  const upstream = await fetch(upstreamUrl.toString());
+  const text = await upstream.text();
+  return new Response(text, {
+    status: upstream.status,
+    headers: { ...CORS_HEADERS, 'Content-Type': upstream.headers.get('content-type') || 'application/json' },
+  });
+}
+
 // ============================================================================
 // Cloudflare Workers Entrypoint
 // ============================================================================
@@ -1781,6 +1899,10 @@ export default {
         return await handleLoginPlusmovie(request, env || {});
       case '/proxy':
         return await handleProxy(request);
+      case '/uqload':
+      case '/uqload/upload':
+      case '/uqload/sub':
+        return await handleUqloadWorker(request, workerRoute, url.searchParams, env || {});
     }
 
     if (env && env.ASSETS) {

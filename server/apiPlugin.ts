@@ -13,6 +13,7 @@ import {
 } from './duplicateCheck';
 import { loadEnvFiles } from './env';
 import { handleUploadApkRequest } from './uploadHandler';
+import { handleUqloadRequest } from './uqloadHandler';
 import { isValidStreamNexusVersion } from '../src/lib/versioning';
 
 // ============================================================================
@@ -1380,6 +1381,9 @@ const CANONICAL_API_ROUTES = new Set([
   '/login_plusmovie',
   '/update_version',
   '/upload_app',
+  '/uqload',
+  '/uqload/upload',
+  '/uqload/sub',
 ]);
 
 export function normalizeApiRoute(pathname: string): string | null {
@@ -1459,6 +1463,10 @@ export async function handleApiRequest(
     case '/upload_app':
       await handleUploadApkRequest(req, res, staticDir);
       return true;
+    case '/uqload':
+    case '/uqload/upload':
+    case '/uqload/sub':
+      return await handleUqloadRequest(req, res, routeKey, parsedUrl.searchParams);
     default:
       return false;
   }

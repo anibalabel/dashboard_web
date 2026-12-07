@@ -37,6 +37,9 @@ export function normalizeServerLabel(value?: string | null): string {
   if (/^(?:primeload|primeoad)$/i.test(low)) {
     return 'Primeload';
   }
+  if (/^flyfile$/i.test(low)) {
+    return 'FLYFILE';
+  }
   return trimmed;
 }
 

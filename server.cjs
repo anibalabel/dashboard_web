@@ -75,7 +75,7 @@ function loadEnvFiles(baseDirs = [process.cwd()], options) {
 }
 
 // server/nodeApp.ts
-var import_node_http = __toESM(require("node:http"), 1);
+var import_node_http2 = __toESM(require("node:http"), 1);
 var import_node_fs4 = __toESM(require("node:fs"), 1);
 var import_node_path4 = __toESM(require("node:path"), 1);
 
@@ -348,6 +348,225 @@ async function handleUploadApkRequest(req, res, staticDir) {
   }
 }
 
+// server/uqloadHandler.ts
+var import_node_http = __toESM(require("node:http"), 1);
+var import_node_https = __toESM(require("node:https"), 1);
+var UQLOAD_API_BASE = "https://uqload.vc/api";
+var ALLOWED_UQLOAD_ENDPOINTS = /* @__PURE__ */ new Set([
+  "account/info",
+  "account/stats",
+  "upload/server",
+  "upload/url",
+  "file/info",
+  "file/edit",
+  "file/list",
+  "file/direct_link",
+  "file/clone",
+  "file/delete",
+  "file/deleted",
+  "file/dmca",
+  "file/encodings",
+  "file/url_uploads",
+  "file/url_actions",
+  "folder/list",
+  "folder/create",
+  "folder/edit",
+  "folder/delete"
+]);
+function sendJson(res, statusCode, data) {
+  res.statusCode = statusCode;
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.end(JSON.stringify(data));
+}
+function getUqloadApiKey(env) {
+  if (!env) {
+    loadEnvFiles();
+  }
+  const source = env || process.env;
+  return String(source.API_key_uqload || source.API_KEY_UQLOAD || "").trim();
+}
+function isAllowedUqloadEndpoint(endpoint) {
+  const normalized = endpoint.replace(/^\/+|\/+$/g, "");
+  return ALLOWED_UQLOAD_ENDPOINTS.has(normalized);
+}
+function buildUqloadTargetUrl(endpoint, apiKey, searchParams, apiBase = UQLOAD_API_BASE) {
+  const cleanEndpoint = endpoint.replace(/^\/+|\/+$/g, "");
+  const base = apiBase.replace(/\/+$/, "");
+  const upstreamUrl = new URL(`${base}/${cleanEndpoint}`);
+  upstreamUrl.searchParams.set("key", apiKey);
+  searchParams.forEach((value, key) => {
+    const lower = key.toLowerCase();
+    if (lower === "endpoint" || lower === "key") return;
+    upstreamUrl.searchParams.set(key, value);
+  });
+  return upstreamUrl.toString();
+}
+function extractMultipartBoundary(contentType) {
+  if (!contentType || !/multipart\/form-data/i.test(contentType)) {
+    return null;
+  }
+  const match = contentType.match(/boundary=(?:"([^"]+)"|([^;\s]+))/i);
+  return (match?.[1] || match?.[2] || "").trim() || null;
+}
+function buildPrependedKeyPart(boundary, apiKey) {
+  return Buffer.from(
+    `--${boundary}\r
+Content-Disposition: form-data; name="key"\r
+\r
+${apiKey}\r
+`,
+    "utf-8"
+  );
+}
+async function streamMultipartWithKey(req, targetUrl, apiKey) {
+  const rawContentType = req.headers["content-type"] ? String(req.headers["content-type"]) : "";
+  const boundary = extractMultipartBoundary(rawContentType);
+  if (!boundary) {
+    throw new Error("Se esperaba multipart/form-data con boundary v\xE1lido");
+  }
+  const parsedTarget = new URL(targetUrl);
+  if (parsedTarget.protocol !== "http:" && parsedTarget.protocol !== "https:") {
+    throw new Error("URL de servidor de subida no v\xE1lida");
+  }
+  const keyPart = buildPrependedKeyPart(boundary, apiKey);
+  const rawLength = req.headers["content-length"] ? Number(req.headers["content-length"]) : NaN;
+  const headers = {
+    "Content-Type": rawContentType,
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    Accept: "application/json, text/plain, */*"
+  };
+  if (Number.isFinite(rawLength) && rawLength >= 0) {
+    headers["Content-Length"] = rawLength + keyPart.length;
+  }
+  const transport = parsedTarget.protocol === "https:" ? import_node_https.default : import_node_http.default;
+  return await new Promise((resolve, reject) => {
+    let settled = false;
+    const finishErr = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+    const upstreamReq = transport.request(
+      parsedTarget,
+      {
+        method: "POST",
+        headers
+      },
+      (upstreamRes) => {
+        const chunks = [];
+        upstreamRes.on("data", (chunk) => {
+          chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+        });
+        upstreamRes.on("end", () => {
+          if (settled) return;
+          settled = true;
+          resolve({
+            status: upstreamRes.statusCode || 200,
+            contentType: String(upstreamRes.headers["content-type"] || "application/json; charset=utf-8"),
+            body: Buffer.concat(chunks).toString("utf-8")
+          });
+        });
+        upstreamRes.on("error", (err) => finishErr(err));
+      }
+    );
+    upstreamReq.on("error", (err) => finishErr(err));
+    const onClientAbort = () => {
+      upstreamReq.destroy();
+      finishErr(new Error("Subida cancelada por el cliente"));
+    };
+    const onClientError = (err) => {
+      upstreamReq.destroy();
+      finishErr(err);
+    };
+    req.once("aborted", onClientAbort);
+    req.once("error", onClientError);
+    upstreamReq.write(keyPart);
+    req.pipe(upstreamReq);
+    req.resume();
+  });
+}
+async function resolveUqloadUploadServer(apiKey, apiBase = UQLOAD_API_BASE) {
+  const base = apiBase.replace(/\/+$/, "");
+  const res = await fetch(`${base}/upload/server?key=${encodeURIComponent(apiKey)}`, {
+    headers: {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+      Accept: "application/json, text/plain, */*"
+    }
+  });
+  const text = await res.text();
+  let parsed = null;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error(`Respuesta inv\xE1lida de upload/server (${res.status})`);
+  }
+  if (!parsed || typeof parsed.result !== "string" || !/^https?:\/\//i.test(parsed.result.trim())) {
+    throw new Error(parsed?.msg || `No se pudo obtener el servidor de subida (status ${parsed?.status ?? res.status})`);
+  }
+  return parsed.result.trim();
+}
+async function handleUqloadRequest(req, res, routeKey, searchParams, options = {}) {
+  if (routeKey !== "/uqload" && routeKey !== "/uqload/upload" && routeKey !== "/uqload/sub") {
+    return false;
+  }
+  const apiKey = getUqloadApiKey();
+  if (!apiKey) {
+    sendJson(res, 500, {
+      status: 500,
+      msg: "Falta configurar la variable de entorno API_key_uqload en el servidor",
+      error: "Falta configurar la variable de entorno API_key_uqload en el servidor"
+    });
+    return true;
+  }
+  const apiBase = (options.apiBase || UQLOAD_API_BASE).replace(/\/+$/, "");
+  if (routeKey === "/uqload/upload" || routeKey === "/uqload/sub") {
+    if (req.method !== "POST") {
+      sendJson(res, 405, { status: 405, msg: "M\xE9todo no permitido", error: "M\xE9todo no permitido" });
+      return true;
+    }
+    req.pause();
+    try {
+      const targetUrl = routeKey === "/uqload/sub" ? `${apiBase}/upload/sub` : await resolveUqloadUploadServer(apiKey, apiBase);
+      const upstream = await streamMultipartWithKey(req, targetUrl, apiKey);
+      res.statusCode = upstream.status;
+      res.setHeader("Content-Type", upstream.contentType);
+      res.end(upstream.body);
+    } catch (err) {
+      req.resume();
+      const message = err instanceof Error ? err.message : "Error al subir archivo a Uqload";
+      sendJson(res, 502, { status: 502, msg: message, error: message });
+    }
+    return true;
+  }
+  const endpoint = searchParams.get("endpoint") || "";
+  if (!isAllowedUqloadEndpoint(endpoint)) {
+    sendJson(res, 400, {
+      status: 400,
+      msg: "Endpoint de Uqload no permitido o faltante",
+      error: "Endpoint de Uqload no permitido o faltante"
+    });
+    return true;
+  }
+  try {
+    const targetUrl = buildUqloadTargetUrl(endpoint, apiKey, searchParams, apiBase);
+    const upstream = await fetch(targetUrl, {
+      method: "GET",
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        Accept: "application/json, text/plain, */*"
+      }
+    });
+    const text = await upstream.text();
+    res.statusCode = upstream.status;
+    res.setHeader("Content-Type", upstream.headers.get("content-type") || "application/json; charset=utf-8");
+    res.end(text);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Error al conectar con la API de Uqload";
+    sendJson(res, 502, { status: 502, msg: message, error: message });
+  }
+  return true;
+}
+
 // src/lib/versioning.ts
 var STREAMNEXUS_VERSION_REGEX = /^[0-9]\.[0-9]$/;
 function isValidStreamNexusVersion(value) {
@@ -424,7 +643,7 @@ function verifyPassword(plain, storedHash) {
   if (storedHash === plain) return true;
   return false;
 }
-function sendJson(res, status, payload) {
+function sendJson2(res, status, payload) {
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json; charset=utf-8");
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -523,14 +742,14 @@ async function readBody(req) {
 }
 async function handleLoginDooplex(req, res) {
   if (req.method !== "POST") {
-    sendJson(res, 405, { success: false, error: "M\xE9todo no permitido" });
+    sendJson2(res, 405, { success: false, error: "M\xE9todo no permitido" });
     return;
   }
   const input = await readBody(req);
   const email = input.email ? String(input.email).trim() : "";
   const password = input.password ? String(input.password) : "";
   if (!email || !password) {
-    sendJson(res, 400, { success: false, error: "Faltan par\xE1metros (email, password)" });
+    sendJson2(res, 400, { success: false, error: "Faltan par\xE1metros (email, password)" });
     return;
   }
   try {
@@ -540,17 +759,17 @@ async function handleLoginDooplex(req, res) {
     );
     const user = rows[0];
     if (!user) {
-      sendJson(res, 401, { success: false, error: "Credenciales inv\xE1lidas" });
+      sendJson2(res, 401, { success: false, error: "Credenciales inv\xE1lidas" });
       return;
     }
     const storedPassword = String(user.password ?? "");
     if (!verifyPassword(password, storedPassword)) {
-      sendJson(res, 401, { success: false, error: "Credenciales inv\xE1lidas" });
+      sendJson2(res, 401, { success: false, error: "Credenciales inv\xE1lidas" });
       return;
     }
     const role = user.role ?? (user.premuim !== void 0 ? user.premuim ? "premium" : "user" : "admin");
     const username = user.name ?? user.username ?? email;
-    sendJson(res, 200, {
+    sendJson2(res, 200, {
       success: true,
       message: "Login correcto",
       data: {
@@ -559,19 +778,19 @@ async function handleLoginDooplex(req, res) {
       }
     });
   } catch (err) {
-    sendJson(res, 500, { success: false, error: "Error al procesar el login: " + errorMessage(err) });
+    sendJson2(res, 500, { success: false, error: "Error al procesar el login: " + errorMessage(err) });
   }
 }
 async function handleDashboard(req, res) {
   if (req.method !== "GET") {
-    sendJson(res, 405, { success: false, error: "M\xE9todo no permitido" });
+    sendJson2(res, 405, { success: false, error: "M\xE9todo no permitido" });
     return;
   }
   try {
     const [[moviesRow]] = await getDooplexPool().query("SELECT COUNT(*) AS total FROM movies");
     const [[seriesRow]] = await getDooplexPool().query("SELECT COUNT(*) AS total FROM series");
     const [[animesRow]] = await getDooplexPool().query("SELECT COUNT(*) AS total FROM animes");
-    sendJson(res, 200, {
+    sendJson2(res, 200, {
       success: true,
       data: {
         dooplex: {
@@ -582,7 +801,7 @@ async function handleDashboard(req, res) {
       }
     });
   } catch (err) {
-    sendJson(res, 500, {
+    sendJson2(res, 500, {
       success: false,
       error: "Error al obtener conteos del dashboard: " + errorMessage(err)
     });
@@ -599,15 +818,15 @@ async function handleMovieDooplex(req, res, query) {
           "SELECT id, title FROM movies WHERE tmdb_id = ?",
           [tmdbId]
         );
-        sendJson(res, 200, { success: true, data: rows });
+        sendJson2(res, 200, { success: true, data: rows });
       } else if (movieId) {
         const [rows] = await getDooplexPool().query(
           "SELECT id, server, header, link, lang, embed, youtubelink, hls, supported_hosts FROM movie_videos WHERE movie_id = ?",
           [movieId]
         );
-        sendJson(res, 200, { success: true, data: rows });
+        sendJson2(res, 200, { success: true, data: rows });
       } else {
-        sendJson(res, 400, { error: "Faltan par\xE1metros (tmdb_id o movie_id)" });
+        sendJson2(res, 400, { error: "Faltan par\xE1metros (tmdb_id o movie_id)" });
       }
       return;
     }
@@ -618,11 +837,11 @@ async function handleMovieDooplex(req, res, query) {
         if (input.id !== void 0) id = String(input.id);
       }
       if (!id) {
-        sendJson(res, 400, { error: "Falta el par\xE1metro id para eliminar" });
+        sendJson2(res, 400, { error: "Falta el par\xE1metro id para eliminar" });
         return;
       }
       await getDooplexPool().execute("DELETE FROM movie_videos WHERE id = ?", [id]);
-      sendJson(res, 200, { success: true, message: "Eliminado correctamente" });
+      sendJson2(res, 200, { success: true, message: "Eliminado correctamente" });
       return;
     }
     if (method === "POST" || method === "PUT") {
@@ -631,19 +850,19 @@ async function handleMovieDooplex(req, res, query) {
       const currentTime = nowDatetime();
       if (method === "PUT" || id !== null) {
         if (!id) {
-          sendJson(res, 400, { error: "Falta el par\xE1metro id para actualizar" });
+          sendJson2(res, 400, { error: "Falta el par\xE1metro id para actualizar" });
           return;
         }
         const { updateFields, values } = buildDooplexVideoUpdate(input, false);
         if (updateFields.length === 0) {
-          sendJson(res, 200, { message: "No se enviaron datos v\xE1lidos para actualizar o no hubieron cambios" });
+          sendJson2(res, 200, { message: "No se enviaron datos v\xE1lidos para actualizar o no hubieron cambios" });
           return;
         }
         updateFields.push("updated_at = ?");
         values.push(currentTime);
         values.push(toSqlParam(id));
         await getDooplexPool().execute(`UPDATE movie_videos SET ${updateFields.join(", ")} WHERE id = ?`, values);
-        sendJson(res, 200, {
+        sendJson2(res, 200, {
           success: true,
           message: "Actualizado correctamente",
           updated_at: currentTime
@@ -651,7 +870,7 @@ async function handleMovieDooplex(req, res, query) {
       } else {
         const movieId = toSqlParam(input.movie_id);
         if (!movieId) {
-          sendJson(res, 400, { error: "Falta el par\xE1metro movie_id para el registro" });
+          sendJson2(res, 400, { error: "Falta el par\xE1metro movie_id para el registro" });
           return;
         }
         const { server, header, link, lang, embed, youtubelink, hls, supportedHosts } = extractDooplexVideoInsert(input);
@@ -662,7 +881,7 @@ async function handleMovieDooplex(req, res, query) {
           );
           const duplicateRow = findDuplicateUrlRow(existingRows, "link", link);
           if (duplicateRow) {
-            sendJson(res, 200, buildDuplicateResponse({ id: String(duplicateRow.id) }));
+            sendJson2(res, 200, buildDuplicateResponse({ id: String(duplicateRow.id) }));
             return;
           }
         }
@@ -670,7 +889,7 @@ async function handleMovieDooplex(req, res, query) {
           "INSERT INTO movie_videos (movie_id, server, header, `link`, lang, embed, youtubelink, hls, supported_hosts, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
           [movieId, server, header, link, lang, embed, youtubelink, hls, supportedHosts, currentTime, currentTime]
         );
-        sendJson(res, 200, {
+        sendJson2(res, 200, {
           success: true,
           message: "Registrado correctamente",
           data: {
@@ -682,9 +901,9 @@ async function handleMovieDooplex(req, res, query) {
       }
       return;
     }
-    sendJson(res, 405, { error: "M\xE9todo no permitido" });
+    sendJson2(res, 405, { error: "M\xE9todo no permitido" });
   } catch (err) {
-    sendJson(res, 500, { error: "Error en movie_dooplex: " + errorMessage(err) });
+    sendJson2(res, 500, { error: "Error en movie_dooplex: " + errorMessage(err) });
   }
 }
 async function handleSeriesDooplex(req, res, query) {
@@ -699,27 +918,27 @@ async function handleSeriesDooplex(req, res, query) {
         const [rows] = await getDooplexPool().query("SELECT id, name FROM series WHERE tmdb_id = ?", [
           tmdbId
         ]);
-        sendJson(res, 200, { success: true, data: rows });
+        sendJson2(res, 200, { success: true, data: rows });
       } else if (serieId) {
         const [rows] = await getDooplexPool().query(
           "SELECT id, season_number, name FROM seasons WHERE serie_id = ?",
           [serieId]
         );
-        sendJson(res, 200, { success: true, data: rows });
+        sendJson2(res, 200, { success: true, data: rows });
       } else if (seasonId) {
         const [rows] = await getDooplexPool().query(
           "SELECT id, episode_number, name FROM episodes WHERE season_id = ?",
           [seasonId]
         );
-        sendJson(res, 200, { success: true, data: rows });
+        sendJson2(res, 200, { success: true, data: rows });
       } else if (episodeId) {
         const [rows] = await getDooplexPool().query(
           "SELECT id, server, header, link, lang, embed, youtubelink, hls, supported_hosts FROM serie_videos WHERE episode_id = ?",
           [episodeId]
         );
-        sendJson(res, 200, { success: true, data: rows });
+        sendJson2(res, 200, { success: true, data: rows });
       } else {
-        sendJson(res, 400, { error: "Faltan par\xE1metros (tmdb_id, serie_id, season_id o episode_id)" });
+        sendJson2(res, 400, { error: "Faltan par\xE1metros (tmdb_id, serie_id, season_id o episode_id)" });
       }
       return;
     }
@@ -730,11 +949,11 @@ async function handleSeriesDooplex(req, res, query) {
         if (input.id !== void 0) id = String(input.id);
       }
       if (!id) {
-        sendJson(res, 400, { error: "Falta el par\xE1metro id para eliminar" });
+        sendJson2(res, 400, { error: "Falta el par\xE1metro id para eliminar" });
         return;
       }
       await getDooplexPool().execute("DELETE FROM serie_videos WHERE id = ?", [id]);
-      sendJson(res, 200, { success: true, message: "Eliminado correctamente" });
+      sendJson2(res, 200, { success: true, message: "Eliminado correctamente" });
       return;
     }
     if (method === "POST" || method === "PUT") {
@@ -744,7 +963,7 @@ async function handleSeriesDooplex(req, res, query) {
       const currentTime = nowDatetime();
       if (episodesId !== null) {
         if (!episodesId) {
-          sendJson(res, 400, { error: "Falta el par\xE1metro episodes_id para actualizar" });
+          sendJson2(res, 400, { error: "Falta el par\xE1metro episodes_id para actualizar" });
           return;
         }
         const updateFields = [];
@@ -756,27 +975,27 @@ async function handleSeriesDooplex(req, res, query) {
           }
         }
         if (updateFields.length === 0) {
-          sendJson(res, 200, { message: "No hay datos v\xE1lidos para actualizar" });
+          sendJson2(res, 200, { message: "No hay datos v\xE1lidos para actualizar" });
           return;
         }
         values.push(toSqlParam(episodesId));
         await getDooplexPool().execute(`UPDATE episodes SET ${updateFields.join(", ")} WHERE id = ?`, values);
-        sendJson(res, 200, { success: true, message: "Actualizado correctamente" });
+        sendJson2(res, 200, { success: true, message: "Actualizado correctamente" });
       } else if (method === "PUT" || id !== null) {
         if (!id) {
-          sendJson(res, 400, { error: "Falta el par\xE1metro id para actualizar" });
+          sendJson2(res, 400, { error: "Falta el par\xE1metro id para actualizar" });
           return;
         }
         const { updateFields, values } = buildDooplexVideoUpdate(input, false);
         if (updateFields.length === 0) {
-          sendJson(res, 200, { message: "No se enviaron datos v\xE1lidos para actualizar o no hubieron cambios" });
+          sendJson2(res, 200, { message: "No se enviaron datos v\xE1lidos para actualizar o no hubieron cambios" });
           return;
         }
         updateFields.push("updated_at = ?");
         values.push(currentTime);
         values.push(toSqlParam(id));
         await getDooplexPool().execute(`UPDATE serie_videos SET ${updateFields.join(", ")} WHERE id = ?`, values);
-        sendJson(res, 200, {
+        sendJson2(res, 200, {
           success: true,
           message: "Actualizado correctamente",
           updated_at: currentTime
@@ -784,7 +1003,7 @@ async function handleSeriesDooplex(req, res, query) {
       } else {
         const episodeId = toSqlParam(input.episode_id);
         if (!episodeId) {
-          sendJson(res, 400, { error: "Falta el par\xE1metro episode_id para el registro" });
+          sendJson2(res, 400, { error: "Falta el par\xE1metro episode_id para el registro" });
           return;
         }
         const { server, header, link, lang, embed, youtubelink, hls, supportedHosts } = extractDooplexVideoInsert(input);
@@ -795,7 +1014,7 @@ async function handleSeriesDooplex(req, res, query) {
           );
           const duplicateRow = findDuplicateUrlRow(existingRows, "link", link);
           if (duplicateRow) {
-            sendJson(res, 200, buildDuplicateResponse({ id: String(duplicateRow.id) }));
+            sendJson2(res, 200, buildDuplicateResponse({ id: String(duplicateRow.id) }));
             return;
           }
         }
@@ -803,7 +1022,7 @@ async function handleSeriesDooplex(req, res, query) {
           "INSERT INTO serie_videos (episode_id, server, header, `link`, lang, embed, youtubelink, hls, supported_hosts, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
           [episodeId, server, header, link, lang, embed, youtubelink, hls, supportedHosts, currentTime, currentTime]
         );
-        sendJson(res, 200, {
+        sendJson2(res, 200, {
           success: true,
           message: "Registrado correctamente",
           data: {
@@ -815,9 +1034,9 @@ async function handleSeriesDooplex(req, res, query) {
       }
       return;
     }
-    sendJson(res, 405, { error: "M\xE9todo no permitido" });
+    sendJson2(res, 405, { error: "M\xE9todo no permitido" });
   } catch (err) {
-    sendJson(res, 500, { error: "Error en series_dooplex: " + errorMessage(err) });
+    sendJson2(res, 500, { error: "Error en series_dooplex: " + errorMessage(err) });
   }
 }
 async function handleAnimeDooplex(req, res, query) {
@@ -832,26 +1051,26 @@ async function handleAnimeDooplex(req, res, query) {
         const [rows] = await getDooplexPool().query("SELECT id, name FROM animes WHERE tmdb_id = ?", [
           tmdbId
         ]);
-        sendJson(res, 200, { success: true, data: rows });
+        sendJson2(res, 200, { success: true, data: rows });
       } else if (animeId) {
         const [rows] = await getDooplexPool().query("SELECT * FROM anime_seasons WHERE anime_id = ?", [
           animeId
         ]);
-        sendJson(res, 200, { success: true, data: rows });
+        sendJson2(res, 200, { success: true, data: rows });
       } else if (animeSeasonId) {
         const [rows] = await getDooplexPool().query(
           "SELECT id, episode_number, name FROM anime_episodes WHERE anime_season_id = ?",
           [animeSeasonId]
         );
-        sendJson(res, 200, { success: true, data: rows });
+        sendJson2(res, 200, { success: true, data: rows });
       } else if (animeEpisodeId) {
         const [rows] = await getDooplexPool().query(
           "SELECT id, anime_episode_id, server, header, `link`, lang, embed, youtubelink, hls, supported_hosts FROM anime_videos WHERE anime_episode_id = ?",
           [animeEpisodeId]
         );
-        sendJson(res, 200, { success: true, data: rows });
+        sendJson2(res, 200, { success: true, data: rows });
       } else {
-        sendJson(res, 400, { error: "Faltan par\xE1metros (tmdb_id, anime_id, anime_season_id o anime_episode_id)" });
+        sendJson2(res, 400, { error: "Faltan par\xE1metros (tmdb_id, anime_id, anime_season_id o anime_episode_id)" });
       }
       return;
     }
@@ -862,11 +1081,11 @@ async function handleAnimeDooplex(req, res, query) {
         if (input.id !== void 0) id = String(input.id);
       }
       if (!id) {
-        sendJson(res, 400, { error: "Falta el par\xE1metro id para eliminar" });
+        sendJson2(res, 400, { error: "Falta el par\xE1metro id para eliminar" });
         return;
       }
       await getDooplexPool().execute("DELETE FROM anime_videos WHERE id = ?", [id]);
-      sendJson(res, 200, { success: true, message: "Eliminado correctamente" });
+      sendJson2(res, 200, { success: true, message: "Eliminado correctamente" });
       return;
     }
     if (method === "POST" || method === "PUT") {
@@ -876,7 +1095,7 @@ async function handleAnimeDooplex(req, res, query) {
       const currentTime = nowDatetime();
       if (animeEpisodesId !== null) {
         if (!animeEpisodesId) {
-          sendJson(res, 400, { error: "Falta el par\xE1metro anime_episodes_id para actualizar" });
+          sendJson2(res, 400, { error: "Falta el par\xE1metro anime_episodes_id para actualizar" });
           return;
         }
         const updateFields = [];
@@ -888,27 +1107,27 @@ async function handleAnimeDooplex(req, res, query) {
           }
         }
         if (updateFields.length === 0) {
-          sendJson(res, 200, { message: "No hay datos v\xE1lidos para actualizar" });
+          sendJson2(res, 200, { message: "No hay datos v\xE1lidos para actualizar" });
           return;
         }
         values.push(toSqlParam(animeEpisodesId));
         await getDooplexPool().execute(`UPDATE anime_episodes SET ${updateFields.join(", ")} WHERE id = ?`, values);
-        sendJson(res, 200, { success: true, message: "Actualizado correctamente" });
+        sendJson2(res, 200, { success: true, message: "Actualizado correctamente" });
       } else if (method === "PUT" || id !== null) {
         if (!id) {
-          sendJson(res, 400, { error: "Falta el par\xE1metro id para actualizar" });
+          sendJson2(res, 400, { error: "Falta el par\xE1metro id para actualizar" });
           return;
         }
         const { updateFields, values } = buildDooplexVideoUpdate(input, true);
         if (updateFields.length === 0) {
-          sendJson(res, 200, { message: "No se enviaron datos v\xE1lidos para actualizar o no hubieron cambios" });
+          sendJson2(res, 200, { message: "No se enviaron datos v\xE1lidos para actualizar o no hubieron cambios" });
           return;
         }
         updateFields.push("updated_at = ?");
         values.push(currentTime);
         values.push(toSqlParam(id));
         await getDooplexPool().execute(`UPDATE anime_videos SET ${updateFields.join(", ")} WHERE id = ?`, values);
-        sendJson(res, 200, {
+        sendJson2(res, 200, {
           success: true,
           message: "Actualizado correctamente",
           updated_at: currentTime
@@ -916,7 +1135,7 @@ async function handleAnimeDooplex(req, res, query) {
       } else {
         const animeEpisodeId = toSqlParam(input.anime_episode_id);
         if (!animeEpisodeId) {
-          sendJson(res, 400, { error: "Falta el par\xE1metro anime_episode_id para el registro" });
+          sendJson2(res, 400, { error: "Falta el par\xE1metro anime_episode_id para el registro" });
           return;
         }
         const { server, header, link, lang, embed, youtubelink, hls, supportedHosts } = extractDooplexVideoInsert(input);
@@ -927,7 +1146,7 @@ async function handleAnimeDooplex(req, res, query) {
           );
           const duplicateRow = findDuplicateUrlRow(existingRows, "link", link);
           if (duplicateRow) {
-            sendJson(res, 200, buildDuplicateResponse({ id: String(duplicateRow.id) }));
+            sendJson2(res, 200, buildDuplicateResponse({ id: String(duplicateRow.id) }));
             return;
           }
         }
@@ -947,7 +1166,7 @@ async function handleAnimeDooplex(req, res, query) {
             currentTime
           ]
         );
-        sendJson(res, 200, {
+        sendJson2(res, 200, {
           success: true,
           message: "Registrado correctamente",
           data: {
@@ -959,9 +1178,9 @@ async function handleAnimeDooplex(req, res, query) {
       }
       return;
     }
-    sendJson(res, 405, { error: "M\xE9todo no permitido" });
+    sendJson2(res, 405, { error: "M\xE9todo no permitido" });
   } catch (err) {
-    sendJson(res, 500, { error: "Error en anime_dooplex: " + errorMessage(err) });
+    sendJson2(res, 500, { error: "Error en anime_dooplex: " + errorMessage(err) });
   }
 }
 async function handleMovieDocines(req, res, query) {
@@ -974,15 +1193,15 @@ async function handleMovieDocines(req, res, query) {
         const [rows] = await getDocinesPool().query("SELECT id, name FROM movies WHERE TMDB_ID = ?", [
           tmdbid
         ]);
-        sendJson(res, 200, { data: rows });
+        sendJson2(res, 200, { data: rows });
       } else if (movieId) {
         const [rows] = await getDocinesPool().query(
           "SELECT id, name, url, quality, link_order FROM movie_play_links WHERE movie_id = ?",
           [movieId]
         );
-        sendJson(res, 200, { data: rows });
+        sendJson2(res, 200, { data: rows });
       } else {
-        sendJson(res, 200, { error: "Faltan par\xE1metros (tmdbid o movie_id)" });
+        sendJson2(res, 200, { error: "Faltan par\xE1metros (tmdbid o movie_id)" });
       }
       return;
     }
@@ -993,11 +1212,11 @@ async function handleMovieDocines(req, res, query) {
         if (input.id !== void 0) id = String(input.id);
       }
       if (!id) {
-        sendJson(res, 400, { error: "Falta el par\xE1metro id" });
+        sendJson2(res, 400, { error: "Falta el par\xE1metro id" });
         return;
       }
       await getDocinesPool().execute("DELETE FROM movie_play_links WHERE id = ?", [id]);
-      sendJson(res, 200, { message: "Eliminado correctamente" });
+      sendJson2(res, 200, { message: "Eliminado correctamente" });
       return;
     }
     if (method === "POST" || method === "PUT") {
@@ -1006,7 +1225,7 @@ async function handleMovieDocines(req, res, query) {
       const moviesId = input.movies_id ?? null;
       if (id !== null) {
         if (!id) {
-          sendJson(res, 400, { error: "Falta el par\xE1metro id para actualizar" });
+          sendJson2(res, 400, { error: "Falta el par\xE1metro id para actualizar" });
           return;
         }
         const updates = [];
@@ -1018,28 +1237,28 @@ async function handleMovieDocines(req, res, query) {
           }
         }
         if (updates.length === 0) {
-          sendJson(res, 200, { message: "No hay datos v\xE1lidos para actualizar" });
+          sendJson2(res, 200, { message: "No hay datos v\xE1lidos para actualizar" });
           return;
         }
         values.push(toSqlParam(id));
         await getDocinesPool().execute(`UPDATE movie_play_links SET ${updates.join(", ")} WHERE id = ?`, values);
-        sendJson(res, 200, { message: "Actualizado correctamente" });
+        sendJson2(res, 200, { message: "Actualizado correctamente" });
       } else if (moviesId !== null) {
         if (!moviesId || !input.movie_name || String(input.movie_name).trim() === "") {
-          sendJson(res, 400, { error: "Faltan par\xE1metros (movies_id o movie_name)" });
+          sendJson2(res, 400, { error: "Faltan par\xE1metros (movies_id o movie_name)" });
           return;
         }
         await getDocinesPool().execute("UPDATE movies SET name = ? WHERE id = ?", [
           toSqlParam(input.movie_name),
           toSqlParam(moviesId)
         ]);
-        sendJson(res, 200, { message: "Actualizado correctamente" });
+        sendJson2(res, 200, { message: "Actualizado correctamente" });
       } else if (method === "PUT") {
-        sendJson(res, 400, { error: "Faltan par\xE1metros (id o movies_id)" });
+        sendJson2(res, 400, { error: "Faltan par\xE1metros (id o movies_id)" });
       } else {
         const movieId = toSqlParam(input.movie_id);
         if (!movieId) {
-          sendJson(res, 400, { error: "Falta el par\xE1metro movie_id para el registro" });
+          sendJson2(res, 400, { error: "Falta el par\xE1metro movie_id para el registro" });
           return;
         }
         const cleanUrl = trimNullableUrl(input.url);
@@ -1050,7 +1269,7 @@ async function handleMovieDocines(req, res, query) {
         if (cleanUrl) {
           const duplicateRow = findDuplicateUrlRow(existingRows, "url", cleanUrl);
           if (duplicateRow) {
-            sendJson(
+            sendJson2(
               res,
               200,
               buildDuplicateResponse({
@@ -1066,7 +1285,7 @@ async function handleMovieDocines(req, res, query) {
           "INSERT INTO movie_play_links (movie_id, name, url, quality, link_order, type, status, skip_available, link_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
           [movieId, toSqlParam(input.name), cleanUrl, toSqlParam(input.quality), nextLinkOrder, "Embed", 1, 0, 0]
         );
-        sendJson(res, 200, {
+        sendJson2(res, 200, {
           message: "Registrado correctamente",
           data: {
             id: String(result.insertId),
@@ -1076,9 +1295,9 @@ async function handleMovieDocines(req, res, query) {
       }
       return;
     }
-    sendJson(res, 405, { error: "M\xE9todo no permitido" });
+    sendJson2(res, 405, { error: "M\xE9todo no permitido" });
   } catch (err) {
-    sendJson(res, 500, { error: "Error en movie_docines: " + errorMessage(err) });
+    sendJson2(res, 500, { error: "Error en movie_docines: " + errorMessage(err) });
   }
 }
 async function handleSeriesDocines(req, res, query) {
@@ -1093,27 +1312,27 @@ async function handleSeriesDocines(req, res, query) {
         const [rows] = await getDocinesPool().query("SELECT id, name FROM web_series WHERE TMDB_ID = ?", [
           tmdbid
         ]);
-        sendJson(res, 200, { data: rows });
+        sendJson2(res, 200, { data: rows });
       } else if (webSeriesId) {
         const [rows] = await getDocinesPool().query(
           "SELECT id, Session_Name, season_order FROM web_series_seasons WHERE web_series_id = ?",
           [webSeriesId]
         );
-        sendJson(res, 200, { data: rows });
+        sendJson2(res, 200, { data: rows });
       } else if (seasonId) {
         const [rows] = await getDocinesPool().query(
           "SELECT id, Episoade_Name, episoade_order FROM web_series_episoade WHERE season_id = ? ORDER BY episoade_order ASC, id ASC",
           [seasonId]
         );
-        sendJson(res, 200, { data: rows });
+        sendJson2(res, 200, { data: rows });
       } else if (episodeId) {
         const [rows] = await getDocinesPool().query(
           "SELECT id, name, url, quality FROM episode_play_links WHERE episode_id = ?",
           [episodeId]
         );
-        sendJson(res, 200, { data: rows });
+        sendJson2(res, 200, { data: rows });
       } else {
-        sendJson(res, 200, { error: "Faltan par\xE1metros (tmdbid, web_series_id, season_id o episode_id)" });
+        sendJson2(res, 200, { error: "Faltan par\xE1metros (tmdbid, web_series_id, season_id o episode_id)" });
       }
       return;
     }
@@ -1124,11 +1343,11 @@ async function handleSeriesDocines(req, res, query) {
         if (input.id !== void 0) id = String(input.id);
       }
       if (!id) {
-        sendJson(res, 400, { error: "Falta el par\xE1metro id" });
+        sendJson2(res, 400, { error: "Falta el par\xE1metro id" });
         return;
       }
       await getDocinesPool().execute("DELETE FROM episode_play_links WHERE id = ?", [id]);
-      sendJson(res, 200, { message: "Eliminado correctamente" });
+      sendJson2(res, 200, { message: "Eliminado correctamente" });
       return;
     }
     if (method === "POST" || method === "PUT") {
@@ -1137,7 +1356,7 @@ async function handleSeriesDocines(req, res, query) {
       const webSeriesEpisoadeId = input.web_series_episoade_id ?? input.episodes_id ?? null;
       if (webSeriesEpisoadeId !== null) {
         if (!webSeriesEpisoadeId) {
-          sendJson(res, 400, { error: "Falta el par\xE1metro web_series_episoade_id para actualizar" });
+          sendJson2(res, 400, { error: "Falta el par\xE1metro web_series_episoade_id para actualizar" });
           return;
         }
         const updates = [];
@@ -1149,15 +1368,15 @@ async function handleSeriesDocines(req, res, query) {
           }
         }
         if (updates.length === 0) {
-          sendJson(res, 200, { message: "No hay datos v\xE1lidos para actualizar" });
+          sendJson2(res, 200, { message: "No hay datos v\xE1lidos para actualizar" });
           return;
         }
         values.push(toSqlParam(webSeriesEpisoadeId));
         await getDocinesPool().execute(`UPDATE web_series_episoade SET ${updates.join(", ")} WHERE id = ?`, values);
-        sendJson(res, 200, { message: "Actualizado correctamente" });
+        sendJson2(res, 200, { message: "Actualizado correctamente" });
       } else if (id !== null) {
         if (!id) {
-          sendJson(res, 400, { error: "Falta el par\xE1metro id para actualizar" });
+          sendJson2(res, 400, { error: "Falta el par\xE1metro id para actualizar" });
           return;
         }
         const updates = [];
@@ -1169,18 +1388,18 @@ async function handleSeriesDocines(req, res, query) {
           }
         }
         if (updates.length === 0) {
-          sendJson(res, 200, { message: "No hay datos v\xE1lidos para actualizar" });
+          sendJson2(res, 200, { message: "No hay datos v\xE1lidos para actualizar" });
           return;
         }
         values.push(toSqlParam(id));
         await getDocinesPool().execute(`UPDATE episode_play_links SET ${updates.join(", ")} WHERE id = ?`, values);
-        sendJson(res, 200, { message: "Actualizado correctamente" });
+        sendJson2(res, 200, { message: "Actualizado correctamente" });
       } else if (method === "PUT") {
-        sendJson(res, 400, { error: "Faltan par\xE1metros (id o web_series_episoade_id)" });
+        sendJson2(res, 400, { error: "Faltan par\xE1metros (id o web_series_episoade_id)" });
       } else {
         const episodeId = toSqlParam(input.episode_id);
         if (!episodeId) {
-          sendJson(res, 400, { error: "Falta el par\xE1metro episode_id para el registro" });
+          sendJson2(res, 400, { error: "Falta el par\xE1metro episode_id para el registro" });
           return;
         }
         const cleanUrl = trimNullableUrl(input.url);
@@ -1191,7 +1410,7 @@ async function handleSeriesDocines(req, res, query) {
         if (cleanUrl) {
           const duplicateRow = findDuplicateUrlRow(existingRows, "url", cleanUrl);
           if (duplicateRow) {
-            sendJson(res, 200, buildDuplicateResponse({ id: String(duplicateRow.id) }));
+            sendJson2(res, 200, buildDuplicateResponse({ id: String(duplicateRow.id) }));
             return;
           }
         }
@@ -1200,7 +1419,7 @@ async function handleSeriesDocines(req, res, query) {
           "INSERT INTO episode_play_links (name, episode_id, url, quality, status, type, skip_available, link_type, link_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
           [toSqlParam(input.name), episodeId, cleanUrl, toSqlParam(input.quality), 1, "Embed", 0, 0, linkOrder]
         );
-        sendJson(res, 200, {
+        sendJson2(res, 200, {
           message: "Registrado correctamente",
           data: {
             id: String(result.insertId),
@@ -1210,9 +1429,9 @@ async function handleSeriesDocines(req, res, query) {
       }
       return;
     }
-    sendJson(res, 405, { error: "M\xE9todo no permitido" });
+    sendJson2(res, 405, { error: "M\xE9todo no permitido" });
   } catch (err) {
-    sendJson(res, 500, { error: "Error en series_docines: " + errorMessage(err) });
+    sendJson2(res, 500, { error: "Error en series_docines: " + errorMessage(err) });
   }
 }
 async function handleMoviePlusmovie(req, res, query) {
@@ -1226,15 +1445,15 @@ async function handleMoviePlusmovie(req, res, query) {
           "SELECT title, videos_id FROM videos WHERE tmdbid = ?",
           [tmdbid]
         );
-        sendJson(res, 200, { data: rows });
+        sendJson2(res, 200, { data: rows });
       } else if (videosId) {
         const [rows] = await getPlusmoviePool().query(
           "SELECT video_file_id, file_url, label, `order` FROM video_file WHERE videos_id = ?",
           [videosId]
         );
-        sendJson(res, 200, { data: rows });
+        sendJson2(res, 200, { data: rows });
       } else {
-        sendJson(res, 200, { error: "Faltan par\xE1metros (tmdbid o videos_id)" });
+        sendJson2(res, 200, { error: "Faltan par\xE1metros (tmdbid o videos_id)" });
       }
       return;
     }
@@ -1245,11 +1464,11 @@ async function handleMoviePlusmovie(req, res, query) {
         if (input.video_file_id !== void 0) videoFileId = String(input.video_file_id);
       }
       if (!videoFileId) {
-        sendJson(res, 400, { error: "Falta el par\xE1metro video_file_id" });
+        sendJson2(res, 400, { error: "Falta el par\xE1metro video_file_id" });
         return;
       }
       await getPlusmoviePool().execute("DELETE FROM video_file WHERE video_file_id = ?", [videoFileId]);
-      sendJson(res, 200, { message: "Eliminado correctamente" });
+      sendJson2(res, 200, { message: "Eliminado correctamente" });
       return;
     }
     if (method === "POST" || method === "PUT") {
@@ -1257,19 +1476,19 @@ async function handleMoviePlusmovie(req, res, query) {
       const videoFileId = input.video_file_id ?? null;
       if (method === "PUT" || videoFileId !== null) {
         if (!videoFileId) {
-          sendJson(res, 400, { error: "Falta el par\xE1metro video_file_id para actualizar" });
+          sendJson2(res, 400, { error: "Falta el par\xE1metro video_file_id para actualizar" });
           return;
         }
         await getPlusmoviePool().execute(
           "UPDATE video_file SET file_url = ?, label = ?, `order` = ? WHERE video_file_id = ?",
           [toSqlParam(input.file_url), toSqlParam(input.label), toSqlParam(input.order), toSqlParam(videoFileId)]
         );
-        sendJson(res, 200, { message: "Actualizado correctamente" });
+        sendJson2(res, 200, { message: "Actualizado correctamente" });
       } else {
         const videosId = toSqlParam(input.videos_id);
         const cleanFileUrl = trimNullableUrl(input.file_url);
         if (!videosId || !cleanFileUrl || !input.label) {
-          sendJson(res, 400, { error: "Faltan par\xE1metros (videos_id, file_url, label)" });
+          sendJson2(res, 400, { error: "Faltan par\xE1metros (videos_id, file_url, label)" });
           return;
         }
         const [existingRows] = await getPlusmoviePool().query(
@@ -1278,7 +1497,7 @@ async function handleMoviePlusmovie(req, res, query) {
         );
         const duplicateRow = findDuplicateUrlRow(existingRows, "file_url", cleanFileUrl);
         if (duplicateRow) {
-          sendJson(
+          sendJson2(
             res,
             200,
             buildDuplicateResponse({
@@ -1294,7 +1513,7 @@ async function handleMoviePlusmovie(req, res, query) {
           "INSERT INTO video_file (stream_key, videos_id, file_source, source_type, file_url, label, `order`) VALUES (?, ?, ?, ?, ?, ?, ?)",
           [streamKey, videosId, "embed", "link", cleanFileUrl, toSqlParam(input.label), nextOrder]
         );
-        sendJson(res, 200, {
+        sendJson2(res, 200, {
           message: "Registrado correctamente",
           data: {
             video_file_id: String(result.insertId),
@@ -1305,9 +1524,9 @@ async function handleMoviePlusmovie(req, res, query) {
       }
       return;
     }
-    sendJson(res, 405, { error: "M\xE9todo no permitido" });
+    sendJson2(res, 405, { error: "M\xE9todo no permitido" });
   } catch (err) {
-    sendJson(res, 500, { error: "Error en movie_plusmovie: " + errorMessage(err) });
+    sendJson2(res, 500, { error: "Error en movie_plusmovie: " + errorMessage(err) });
   }
 }
 async function handleSeriesPlusmovie(req, res, query) {
@@ -1324,33 +1543,33 @@ async function handleSeriesPlusmovie(req, res, query) {
           "SELECT videos_id, title, tmdbid FROM videos WHERE title LIKE ?",
           [`%${title}%`]
         );
-        sendJson(res, 200, { data: rows });
+        sendJson2(res, 200, { data: rows });
       } else if (videosInfoId) {
         const [rows] = await getPlusmoviePool().query(
           "SELECT videos_id, title, tmdbid FROM videos WHERE videos_id = ?",
           [videosInfoId]
         );
-        sendJson(res, 200, { data: rows });
+        sendJson2(res, 200, { data: rows });
       } else if (tmdbid) {
         const [rows] = await getPlusmoviePool().query(
           "SELECT videos_id, title FROM videos WHERE tmdbid = ?",
           [tmdbid]
         );
-        sendJson(res, 200, { data: rows });
+        sendJson2(res, 200, { data: rows });
       } else if (videosId) {
         const [rows] = await getPlusmoviePool().query(
           "SELECT seasons_id, seasons_name, `order` FROM seasons WHERE videos_id = ?",
           [videosId]
         );
-        sendJson(res, 200, { data: rows });
+        sendJson2(res, 200, { data: rows });
       } else if (seasonsId) {
         const [rows] = await getPlusmoviePool().query(
           "SELECT episodes_id, episodes_name, file_url, `order` FROM episodes WHERE seasons_id = ?",
           [seasonsId]
         );
-        sendJson(res, 200, { data: rows });
+        sendJson2(res, 200, { data: rows });
       } else {
-        sendJson(res, 400, { error: "Faltan par\xE1metros (tmdbid, videos_id o seasons_id)" });
+        sendJson2(res, 400, { error: "Faltan par\xE1metros (tmdbid, videos_id o seasons_id)" });
       }
       return;
     }
@@ -1361,11 +1580,11 @@ async function handleSeriesPlusmovie(req, res, query) {
         if (input.episodes_id !== void 0) episodesId = String(input.episodes_id);
       }
       if (!episodesId) {
-        sendJson(res, 400, { error: "Falta el par\xE1metro episodes_id" });
+        sendJson2(res, 400, { error: "Falta el par\xE1metro episodes_id" });
         return;
       }
       await getPlusmoviePool().execute("DELETE FROM episodes WHERE episodes_id = ?", [episodesId]);
-      sendJson(res, 200, { message: "Eliminado correctamente" });
+      sendJson2(res, 200, { message: "Eliminado correctamente" });
       return;
     }
     if (method === "POST" || method === "PUT") {
@@ -1378,7 +1597,7 @@ async function handleSeriesPlusmovie(req, res, query) {
       const currentDate = nowDatetime();
       if (episodesId === null && seasonsId === null && videosId !== null && (title !== null || tmdbid !== null)) {
         if (!title || !tmdbid) {
-          sendJson(res, 400, { error: "Faltan par\xE1metros (videos_id, title, tmdbid)" });
+          sendJson2(res, 400, { error: "Faltan par\xE1metros (videos_id, title, tmdbid)" });
           return;
         }
         await getPlusmoviePool().execute("UPDATE videos SET title = ?, tmdbid = ? WHERE videos_id = ?", [
@@ -1386,12 +1605,12 @@ async function handleSeriesPlusmovie(req, res, query) {
           toSqlParam(tmdbid),
           toSqlParam(videosId)
         ]);
-        sendJson(res, 200, { message: "Actualizado correctamente" });
+        sendJson2(res, 200, { message: "Actualizado correctamente" });
         return;
       }
       if (method === "PUT" || episodesId !== null) {
         if (!episodesId) {
-          sendJson(res, 400, { error: "Falta el par\xE1metro episodes_id para actualizar" });
+          sendJson2(res, 400, { error: "Falta el par\xE1metro episodes_id para actualizar" });
           return;
         }
         await getPlusmoviePool().execute(
@@ -1404,12 +1623,12 @@ async function handleSeriesPlusmovie(req, res, query) {
             toSqlParam(episodesId)
           ]
         );
-        sendJson(res, 200, { message: "Actualizado correctamente", last_ep_added: currentDate });
+        sendJson2(res, 200, { message: "Actualizado correctamente", last_ep_added: currentDate });
       } else {
         const cleanSeasonsId = toSqlParam(seasonsId);
         const cleanVideosId = toSqlParam(videosId);
         if (!cleanSeasonsId || !cleanVideosId) {
-          sendJson(res, 400, { error: "Faltan par\xE1metros requeridos (seasons_id o videos_id) para el registro" });
+          sendJson2(res, 400, { error: "Faltan par\xE1metros requeridos (seasons_id o videos_id) para el registro" });
           return;
         }
         const cleanFileUrl = trimNullableUrl(input.file_url);
@@ -1420,7 +1639,7 @@ async function handleSeriesPlusmovie(req, res, query) {
           );
           const duplicateRow = findDuplicateUrlRow(existingRows, "file_url", cleanFileUrl);
           if (duplicateRow) {
-            sendJson(res, 200, buildDuplicateResponse({ episodes_id: String(duplicateRow.episodes_id) }));
+            sendJson2(res, 200, buildDuplicateResponse({ episodes_id: String(duplicateRow.episodes_id) }));
             return;
           }
         }
@@ -1440,7 +1659,7 @@ async function handleSeriesPlusmovie(req, res, query) {
             currentDate
           ]
         );
-        sendJson(res, 200, {
+        sendJson2(res, 200, {
           message: "Registrado correctamente",
           data: {
             episodes_id: String(result.insertId),
@@ -1451,21 +1670,21 @@ async function handleSeriesPlusmovie(req, res, query) {
       }
       return;
     }
-    sendJson(res, 405, { error: "M\xE9todo no permitido" });
+    sendJson2(res, 405, { error: "M\xE9todo no permitido" });
   } catch (err) {
-    sendJson(res, 500, { error: "Error en series_plusmovie: " + errorMessage(err) });
+    sendJson2(res, 500, { error: "Error en series_plusmovie: " + errorMessage(err) });
   }
 }
 async function handleLoginPlusmovie(req, res) {
   if (req.method !== "POST") {
-    sendJson(res, 405, { success: false, error: "M\xE9todo no permitido" });
+    sendJson2(res, 405, { success: false, error: "M\xE9todo no permitido" });
     return;
   }
   const input = await readBody(req);
   const email = input.email ? String(input.email).trim() : "";
   const password = input.password ? String(input.password) : "";
   if (!email || !password) {
-    sendJson(res, 400, { success: false, error: "Faltan par\xE1metros (email, password)" });
+    sendJson2(res, 400, { success: false, error: "Faltan par\xE1metros (email, password)" });
     return;
   }
   try {
@@ -1475,10 +1694,10 @@ async function handleLoginPlusmovie(req, res) {
     );
     const user = rows[0];
     if (!user) {
-      sendJson(res, 401, { success: false, error: "Credenciales inv\xE1lidas o sin permisos" });
+      sendJson2(res, 401, { success: false, error: "Credenciales inv\xE1lidas o sin permisos" });
       return;
     }
-    sendJson(res, 200, {
+    sendJson2(res, 200, {
       success: true,
       message: "Login correcto",
       data: {
@@ -1487,12 +1706,12 @@ async function handleLoginPlusmovie(req, res) {
       }
     });
   } catch (err) {
-    sendJson(res, 500, { success: false, error: "Error al procesar el login: " + errorMessage(err) });
+    sendJson2(res, 500, { success: false, error: "Error al procesar el login: " + errorMessage(err) });
   }
 }
 async function handleUpdateVersion(req, res, staticDir) {
   if (req.method !== "POST") {
-    sendJson(res, 405, { success: false, error: "M\xE9todo no permitido" });
+    sendJson2(res, 405, { success: false, error: "M\xE9todo no permitido" });
     return;
   }
   const input = await readBody(req);
@@ -1506,7 +1725,7 @@ async function handleUpdateVersion(req, res, staticDir) {
     }
   }
   if (!version || !isValidStreamNexusVersion(version)) {
-    sendJson(res, 400, {
+    sendJson2(res, 400, {
       success: false,
       error: 'Payload inv\xE1lido. Se espera {"version":"X.X"} con X en [0-9]'
     });
@@ -1529,9 +1748,9 @@ async function handleUpdateVersion(req, res, staticDir) {
     }
     current.version = version;
     import_node_fs3.default.writeFileSync(targetFile, JSON.stringify(current, null, 2) + "\n", "utf-8");
-    sendJson(res, 200, { success: true, version });
+    sendJson2(res, 200, { success: true, version });
   } catch (err) {
-    sendJson(res, 500, {
+    sendJson2(res, 500, {
       success: false,
       error: "No se pudo escribir v-streamnexus.json: " + errorMessage(err)
     });
@@ -1549,7 +1768,10 @@ var CANONICAL_API_ROUTES = /* @__PURE__ */ new Set([
   "/series_plusmovie",
   "/login_plusmovie",
   "/update_version",
-  "/upload_app"
+  "/upload_app",
+  "/uqload",
+  "/uqload/upload",
+  "/uqload/sub"
 ]);
 function normalizeApiRoute(pathname) {
   if (!pathname.startsWith("/api/") && !pathname.endsWith(".php")) {
@@ -1574,7 +1796,7 @@ async function handleApiRequest(req, res, options = {}) {
   }
   const staticDir = import_node_path3.default.resolve(options.staticDir || import_node_path3.default.join(process.cwd(), "dist"));
   if (req.method === "OPTIONS") {
-    sendJson(res, 200, { ok: true });
+    sendJson2(res, 200, { ok: true });
     return true;
   }
   switch (routeKey) {
@@ -1614,6 +1836,10 @@ async function handleApiRequest(req, res, options = {}) {
     case "/upload_app":
       await handleUploadApkRequest(req, res, staticDir);
       return true;
+    case "/uqload":
+    case "/uqload/upload":
+    case "/uqload/sub":
+      return await handleUqloadRequest(req, res, routeKey, parsedUrl.searchParams);
     default:
       return false;
   }
@@ -1875,7 +2101,7 @@ function createNodeAppHandler(options = {}) {
 }
 function createNodeAppServer(options = {}) {
   const handler = createNodeAppHandler(options);
-  return import_node_http.default.createServer((req, res) => {
+  return import_node_http2.default.createServer((req, res) => {
     void handler(req, res).catch((err) => {
       if (!res.headersSent) {
         res.statusCode = 500;

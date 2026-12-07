@@ -114,6 +114,8 @@ describe('Constants & Registration Helpers (FileMoon / Bysekoze, YouTube, Vidara
 
     expect(SERVER_OPTIONS.some((o) => o.value === 'Primeload' && o.label === 'Primeload')).toBe(true);
     expect(HEADER_OPTIONS.some((o) => o.value === 'Primeload' && o.label === 'Primeload')).toBe(true);
+    expect(SERVER_OPTIONS.some((o) => o.value === 'FLYFILE' && o.label === 'FLYFILE')).toBe(true);
+    expect(HEADER_OPTIONS.some((o) => o.value === 'FLYFILE' && o.label === 'FLYFILE')).toBe(true);
     expect(SERVER_OPTIONS).toEqual(HEADER_OPTIONS);
 
     expect(SERVER_OPTIONS.some((o) => /^byse(?:\.sx)?$/i.test(o.value) || /^byse$/i.test(o.label))).toBe(false);
@@ -128,6 +130,7 @@ describe('Constants & Registration Helpers (FileMoon / Bysekoze, YouTube, Vidara
     expect(normalizeServerLabel('youtube')).toBe('YouTube');
     expect(normalizeServerLabel('primeload')).toBe('Primeload');
     expect(normalizeServerLabel('primeoad')).toBe('Primeload');
+    expect(normalizeServerLabel('flyfile')).toBe('FLYFILE');
     expect(normalizeServerLabel('1080P')).toBe('1080P');
 
     expect(inferSourceFromSelection('YouTube')).toBe('youtubelink');

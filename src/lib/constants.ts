@@ -28,6 +28,7 @@ export const HEADER_OPTIONS = [
   { value: 'LuluStream', label: 'LuluStream' },
   { value: 'YouTube', label: 'YouTube' },
   { value: 'Primeload', label: 'Primeload' },
+  { value: 'FLYFILE', label: 'FLYFILE' },
   { value: 'Directo', label: 'Directo' },
   { value: 'Flash', label: 'Flash' },
   { value: 'Otros Servidores', label: 'Otros Servidores' },

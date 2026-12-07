@@ -41,6 +41,7 @@ import DoodStream from "@/pages/servidores/DoodStream";
 import Supervideo from "@/pages/servidores/Supervideo";
 import Byse from "@/pages/servidores/Byse";
 import Vidara from "@/pages/servidores/Vidara";
+import Uqload from "@/pages/servidores/Uqload";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import VersionApp from "@/pages/VersionApp";
 import UqloadMod from "@/pages/herramientas/UqloadMod";
@@ -98,6 +99,7 @@ export default function App() {
           <Route path="/servidores/supervideo" element={<Supervideo />} />
           <Route path="/servidores/byse" element={<Byse />} />
           <Route path="/servidores/vidara" element={<Vidara />} />
+          <Route path="/servidores/uqload" element={<Uqload />} />
           <Route path="/servidores/streamwish" element={<StreamwishMod />} />
           <Route path="/herramientas/uqload-mod" element={<UqloadMod />} />
           <Route path="/herramientas/urls-mod" element={<UrlsMod />} />

@@ -9,8 +9,6 @@ interface SidebarProps {
 
 export const Sidebar = ({ onClose }: SidebarProps) => {
   const location = useLocation();
-  const plusmovieMode = new URLSearchParams(location.search).get('mode');
-  const isPlusmovieSeriesRActive = location.pathname === '/series/registro-doble' && plusmovieMode === 'plusmovie';
   const { user } = useAuthStore();
   const [isSeriesOpen, setIsSeriesOpen] = useState(location.pathname.includes('/series'));
   const [isMoviesOpen, setIsMoviesOpen] = useState(location.pathname.includes('/movies'));
@@ -515,6 +513,18 @@ export const Sidebar = ({ onClose }: SidebarProps) => {
                 >
                   <CloudUpload className="h-4 w-4" />
                   Vidara
+                </Link>
+                <Link
+                  to="/servidores/uqload"
+                  onClick={onClose}
+                  className={`flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md transition-colors ${
+                    location.pathname === '/servidores/uqload'
+                      ? 'bg-blue-50 text-blue-700'
+                      : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
+                  }`}
+                >
+                  <FileVideo className="h-4 w-4" />
+                  Uqload
                 </Link>
                 <Link
                   to="/servidores/streamwish"
