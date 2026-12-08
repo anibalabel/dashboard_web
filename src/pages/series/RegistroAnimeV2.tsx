@@ -330,7 +330,8 @@ export default function RegistroAnimeV2() {
             header: item.header,
             link: item.link,
             lang: item.lang,
-            ...sourceFlags
+            ...sourceFlags,
+            check_duplicate: true
           });
           const skipped = isDuplicateRegisterResponse(res);
 

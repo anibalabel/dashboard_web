@@ -107,16 +107,6 @@ function trimNullableUrl(rawUrl) {
   const trimmed = String(rawUrl).trim();
   return trimmed === "" ? null : trimmed;
 }
-function findDuplicateUrlRow(rows, urlColumn, incomingUrl) {
-  const target = normalizeComparableUrl(incomingUrl);
-  if (!target) return null;
-  for (const row of rows) {
-    if (normalizeComparableUrl(row[urlColumn]) === target) {
-      return row;
-    }
-  }
-  return null;
-}
 function computeNextMissingOrder(orders) {
   let nextOrder = 1;
   for (const current of orders) {
@@ -128,6 +118,95 @@ function computeNextMissingOrder(orders) {
     if (current > nextOrder) break;
   }
   return nextOrder;
+}
+function normalizeDooplexFlag(value) {
+  if (value === true || value === 1) return "1";
+  if (value === false || value === 0 || value === null || value === void 0) return "0";
+  if (Array.isArray(value)) {
+    return value.length > 0 ? JSON.stringify(value) : "0";
+  }
+  const trimmed = String(value).trim();
+  const lower = trimmed.toLowerCase();
+  if (lower === "" || lower === "0" || lower === "false" || lower === "null" || lower === "undefined") {
+    return "0";
+  }
+  if (lower === "1" || lower === "true") {
+    return "1";
+  }
+  return trimmed;
+}
+function normalizeDooplexLang(value) {
+  return typeof value === "string" || typeof value === "number" ? String(value).trim().toUpperCase() : "";
+}
+function buildDooplexDuplicateKey(identity) {
+  const normalizedUrl = normalizeComparableUrl(identity.link);
+  if (!normalizedUrl) return "";
+  return [
+    normalizedUrl,
+    normalizeDooplexLang(identity.lang),
+    normalizeDooplexFlag(identity.embed),
+    normalizeDooplexFlag(identity.youtubelink),
+    normalizeDooplexFlag(identity.hls),
+    normalizeDooplexFlag(identity.supported_hosts)
+  ].join("|");
+}
+function findDuplicateDooplexRow(rows, incoming) {
+  const targetKey = buildDooplexDuplicateKey(incoming);
+  if (!targetKey) return null;
+  for (const row of rows) {
+    if (buildDooplexDuplicateKey(row) === targetKey) {
+      return row;
+    }
+  }
+  return null;
+}
+function findDuplicateCompositeRow(rows, urlColumn, incomingUrl, extraColumns) {
+  const normalizedTargetUrl = normalizeComparableUrl(incomingUrl);
+  if (!normalizedTargetUrl) return null;
+  const targetExtras = extraColumns.map(({ value }) => normalizeDooplexLang(value));
+  for (const row of rows) {
+    if (normalizeComparableUrl(row[urlColumn]) !== normalizedTargetUrl) {
+      continue;
+    }
+    const extrasMatch = extraColumns.every(({ column }, index) => {
+      return normalizeDooplexLang(row[column]) === targetExtras[index];
+    });
+    if (extrasMatch) {
+      return row;
+    }
+  }
+  return null;
+}
+async function findDooplexDuplicateResponse(queryRows, input, video) {
+  if (!shouldCheckDbDuplicate(input) || !video.link) return null;
+  const existingRows = await queryRows();
+  const duplicateRow = findDuplicateDooplexRow(existingRows, {
+    link: video.link,
+    lang: video.lang,
+    embed: video.embed,
+    youtubelink: video.youtubelink,
+    hls: video.hls,
+    supported_hosts: video.supportedHosts
+  });
+  return duplicateRow ? buildDuplicateResponse({ id: String(duplicateRow.id) }) : null;
+}
+function findCompositeDuplicateResponse(rows, input, urlColumn, incomingUrl, extraColumns, idColumn = "id") {
+  if (!shouldCheckDbDuplicate(input) || !incomingUrl) return null;
+  const duplicateRow = findDuplicateCompositeRow(rows, urlColumn, incomingUrl, extraColumns);
+  if (!duplicateRow) return null;
+  return buildDuplicateResponse({ [String(idColumn)]: String(duplicateRow[idColumn]) });
+}
+function shouldCheckDbDuplicate(input, defaultEnabled = true) {
+  if (!input || typeof input !== "object") return defaultEnabled;
+  const flag = input.check_duplicate;
+  if (flag === false || flag === 0) return false;
+  if (flag === true || flag === 1) return true;
+  if (typeof flag === "string") {
+    const normalized = flag.trim().toLowerCase();
+    if (normalized === "0" || normalized === "false") return false;
+    if (normalized === "1" || normalized === "true") return true;
+  }
+  return defaultEnabled;
 }
 function buildDuplicateResponse(extraData = {}) {
   return {
@@ -874,16 +953,20 @@ async function handleMovieDooplex(req, res, query) {
           return;
         }
         const { server, header, link, lang, embed, youtubelink, hls, supportedHosts } = extractDooplexVideoInsert(input);
-        if (link) {
-          const [existingRows] = await getDooplexPool().query(
-            "SELECT id, `link` FROM movie_videos WHERE movie_id = ?",
-            [movieId]
-          );
-          const duplicateRow = findDuplicateUrlRow(existingRows, "link", link);
-          if (duplicateRow) {
-            sendJson2(res, 200, buildDuplicateResponse({ id: String(duplicateRow.id) }));
-            return;
-          }
+        const duplicateRes = await findDooplexDuplicateResponse(
+          async () => {
+            const [rows] = await getDooplexPool().query(
+              "SELECT id, `link`, lang, embed, youtubelink, hls, supported_hosts FROM movie_videos WHERE movie_id = ?",
+              [movieId]
+            );
+            return rows;
+          },
+          input,
+          { link, lang, embed, youtubelink, hls, supportedHosts }
+        );
+        if (duplicateRes) {
+          sendJson2(res, 200, duplicateRes);
+          return;
         }
         const [result] = await getDooplexPool().execute(
           "INSERT INTO movie_videos (movie_id, server, header, `link`, lang, embed, youtubelink, hls, supported_hosts, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1007,16 +1090,20 @@ async function handleSeriesDooplex(req, res, query) {
           return;
         }
         const { server, header, link, lang, embed, youtubelink, hls, supportedHosts } = extractDooplexVideoInsert(input);
-        if (link) {
-          const [existingRows] = await getDooplexPool().query(
-            "SELECT id, `link` FROM serie_videos WHERE episode_id = ?",
-            [episodeId]
-          );
-          const duplicateRow = findDuplicateUrlRow(existingRows, "link", link);
-          if (duplicateRow) {
-            sendJson2(res, 200, buildDuplicateResponse({ id: String(duplicateRow.id) }));
-            return;
-          }
+        const duplicateRes = await findDooplexDuplicateResponse(
+          async () => {
+            const [rows] = await getDooplexPool().query(
+              "SELECT id, `link`, lang, embed, youtubelink, hls, supported_hosts FROM serie_videos WHERE episode_id = ?",
+              [episodeId]
+            );
+            return rows;
+          },
+          input,
+          { link, lang, embed, youtubelink, hls, supportedHosts }
+        );
+        if (duplicateRes) {
+          sendJson2(res, 200, duplicateRes);
+          return;
         }
         const [result] = await getDooplexPool().execute(
           "INSERT INTO serie_videos (episode_id, server, header, `link`, lang, embed, youtubelink, hls, supported_hosts, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1139,16 +1226,20 @@ async function handleAnimeDooplex(req, res, query) {
           return;
         }
         const { server, header, link, lang, embed, youtubelink, hls, supportedHosts } = extractDooplexVideoInsert(input);
-        if (link) {
-          const [existingRows] = await getDooplexPool().query(
-            "SELECT id, `link` FROM anime_videos WHERE anime_episode_id = ?",
-            [animeEpisodeId]
-          );
-          const duplicateRow = findDuplicateUrlRow(existingRows, "link", link);
-          if (duplicateRow) {
-            sendJson2(res, 200, buildDuplicateResponse({ id: String(duplicateRow.id) }));
-            return;
-          }
+        const duplicateRes = await findDooplexDuplicateResponse(
+          async () => {
+            const [rows] = await getDooplexPool().query(
+              "SELECT id, `link`, lang, embed, youtubelink, hls, supported_hosts FROM anime_videos WHERE anime_episode_id = ?",
+              [animeEpisodeId]
+            );
+            return rows;
+          },
+          input,
+          { link, lang, embed, youtubelink, hls, supportedHosts }
+        );
+        if (duplicateRes) {
+          sendJson2(res, 200, duplicateRes);
+          return;
         }
         const [result] = await getDooplexPool().execute(
           "INSERT INTO anime_videos (anime_episode_id, server, header, `link`, lang, embed, youtubelink, hls, supported_hosts, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1263,22 +1354,15 @@ async function handleMovieDocines(req, res, query) {
         }
         const cleanUrl = trimNullableUrl(input.url);
         const [existingRows] = await getDocinesPool().query(
-          "SELECT id, url, link_order FROM movie_play_links WHERE movie_id = ? ORDER BY link_order ASC",
+          "SELECT id, url, quality, link_order FROM movie_play_links WHERE movie_id = ? ORDER BY link_order ASC",
           [movieId]
         );
-        if (cleanUrl) {
-          const duplicateRow = findDuplicateUrlRow(existingRows, "url", cleanUrl);
-          if (duplicateRow) {
-            sendJson2(
-              res,
-              200,
-              buildDuplicateResponse({
-                id: String(duplicateRow.id),
-                link_order: Number(duplicateRow.link_order ?? 0)
-              })
-            );
-            return;
-          }
+        const duplicateRes = findCompositeDuplicateResponse(existingRows, input, "url", cleanUrl, [
+          { column: "quality", value: input.quality }
+        ]);
+        if (duplicateRes) {
+          sendJson2(res, 200, duplicateRes);
+          return;
         }
         const nextLinkOrder = computeNextMissingOrder(existingRows.map((row) => Number(row.link_order ?? 0)));
         const [result] = await getDocinesPool().execute(
@@ -1404,15 +1488,15 @@ async function handleSeriesDocines(req, res, query) {
         }
         const cleanUrl = trimNullableUrl(input.url);
         const [existingRows] = await getDocinesPool().query(
-          "SELECT id, url FROM episode_play_links WHERE episode_id = ?",
+          "SELECT id, url, quality FROM episode_play_links WHERE episode_id = ?",
           [episodeId]
         );
-        if (cleanUrl) {
-          const duplicateRow = findDuplicateUrlRow(existingRows, "url", cleanUrl);
-          if (duplicateRow) {
-            sendJson2(res, 200, buildDuplicateResponse({ id: String(duplicateRow.id) }));
-            return;
-          }
+        const duplicateRes = findCompositeDuplicateResponse(existingRows, input, "url", cleanUrl, [
+          { column: "quality", value: input.quality }
+        ]);
+        if (duplicateRes) {
+          sendJson2(res, 200, duplicateRes);
+          return;
         }
         const linkOrder = existingRows.length + 1;
         const [result] = await getDocinesPool().execute(
@@ -1492,19 +1576,19 @@ async function handleMoviePlusmovie(req, res, query) {
           return;
         }
         const [existingRows] = await getPlusmoviePool().query(
-          "SELECT video_file_id, file_url, `order` FROM video_file WHERE videos_id = ? ORDER BY `order` ASC",
+          "SELECT video_file_id, file_url, label, `order` FROM video_file WHERE videos_id = ? ORDER BY `order` ASC",
           [videosId]
         );
-        const duplicateRow = findDuplicateUrlRow(existingRows, "file_url", cleanFileUrl);
-        if (duplicateRow) {
-          sendJson2(
-            res,
-            200,
-            buildDuplicateResponse({
-              video_file_id: String(duplicateRow.video_file_id),
-              order: Number(duplicateRow.order ?? 0)
-            })
-          );
+        const duplicateRes = findCompositeDuplicateResponse(
+          existingRows,
+          input,
+          "file_url",
+          cleanFileUrl,
+          [{ column: "label", value: input.label }],
+          "video_file_id"
+        );
+        if (duplicateRes) {
+          sendJson2(res, 200, duplicateRes);
           return;
         }
         const nextOrder = computeNextMissingOrder(existingRows.map((row) => Number(row.order ?? 0)));
@@ -1632,14 +1716,25 @@ async function handleSeriesPlusmovie(req, res, query) {
           return;
         }
         const cleanFileUrl = trimNullableUrl(input.file_url);
-        if (cleanFileUrl) {
+        if (shouldCheckDbDuplicate(input) && cleanFileUrl) {
           const [existingRows] = await getPlusmoviePool().query(
-            "SELECT episodes_id, file_url FROM episodes WHERE videos_id = ? AND seasons_id = ?",
+            "SELECT episodes_id, file_url, episodes_name, file_source, source_type FROM episodes WHERE videos_id = ? AND seasons_id = ?",
             [cleanVideosId, cleanSeasonsId]
           );
-          const duplicateRow = findDuplicateUrlRow(existingRows, "file_url", cleanFileUrl);
-          if (duplicateRow) {
-            sendJson2(res, 200, buildDuplicateResponse({ episodes_id: String(duplicateRow.episodes_id) }));
+          const duplicateRes = findCompositeDuplicateResponse(
+            existingRows,
+            input,
+            "file_url",
+            cleanFileUrl,
+            [
+              { column: "episodes_name", value: input.episodes_name },
+              { column: "file_source", value: input.file_source ?? "embed" },
+              { column: "source_type", value: input.source_type ?? "link" }
+            ],
+            "episodes_id"
+          );
+          if (duplicateRes) {
+            sendJson2(res, 200, duplicateRes);
             return;
           }
         }

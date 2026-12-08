@@ -1,9 +1,16 @@
 import { describe, it, expect } from 'vitest';
 import {
+  buildDooplexDuplicateKey,
   buildDuplicateResponse,
   computeNextMissingOrder,
+  findCompositeDuplicateResponse,
+  findDooplexDuplicateResponse,
+  findDuplicateCompositeRow,
+  findDuplicateDooplexRow,
   findDuplicateUrlRow,
   normalizeComparableUrl,
+  normalizeDooplexFlag,
+  shouldCheckDbDuplicate,
   trimNullableUrl
 } from '../../server/duplicateCheck';
 import { isDuplicateRegisterResponse } from '../lib/registrationUtils';
@@ -74,5 +81,150 @@ describe('DB Duplicate Link Detection Helpers', () => {
     expect(isDuplicateRegisterResponse(res)).toBe(true);
     expect(isDuplicateRegisterResponse({ data: { id: '42' }, message: 'Registrado correctamente' })).toBe(false);
     expect(isDuplicateRegisterResponse(undefined)).toBe(false);
+  });
+
+  it('shouldCheckDbDuplicate activa por defecto y respeta opt-out explícito', () => {
+    expect(shouldCheckDbDuplicate({})).toBe(true);
+    expect(shouldCheckDbDuplicate(null)).toBe(true);
+    expect(shouldCheckDbDuplicate({ check_duplicate: true })).toBe(true);
+    expect(shouldCheckDbDuplicate({ check_duplicate: 1 })).toBe(true);
+    expect(shouldCheckDbDuplicate({ check_duplicate: '1' })).toBe(true);
+    expect(shouldCheckDbDuplicate({ check_duplicate: 'true' })).toBe(true);
+
+    expect(shouldCheckDbDuplicate({ check_duplicate: false })).toBe(false);
+    expect(shouldCheckDbDuplicate({ check_duplicate: 0 })).toBe(false);
+    expect(shouldCheckDbDuplicate({ check_duplicate: '0' })).toBe(false);
+    expect(shouldCheckDbDuplicate({ check_duplicate: 'FALSE' })).toBe(false);
+    expect(shouldCheckDbDuplicate({}, false)).toBe(false);
+  });
+
+  it('findDuplicateDooplexRow permite misma URL con embed=1 y supported_hosts=1 y bloquea duplicados exactos', async () => {
+    expect(normalizeDooplexFlag(1)).toBe('1');
+    expect(normalizeDooplexFlag('true')).toBe('1');
+    expect(normalizeDooplexFlag(null)).toBe('0');
+    expect(normalizeDooplexFlag('0')).toBe('0');
+
+    const existingRows = [
+      {
+        id: 10,
+        link: 'https://vidara.so/v/abc123',
+        lang: 'LAT',
+        embed: 1,
+        youtubelink: 0,
+        hls: 0,
+        supported_hosts: 0
+      }
+    ];
+
+    // Misma URL con supported_hosts = 1 (y embed = 0) -> PERMITIDA
+    expect(
+      findDuplicateDooplexRow(existingRows, {
+        link: 'https://www.vidara.so/v/abc123/',
+        lang: 'LAT',
+        embed: '0',
+        youtubelink: '0',
+        hls: '0',
+        supported_hosts: '1'
+      })
+    ).toBeNull();
+
+    // Misma URL pero distinto idioma -> PERMITIDA
+    expect(
+      findDuplicateDooplexRow(existingRows, {
+        link: 'https://vidara.so/v/abc123',
+        lang: 'CAST',
+        embed: '1',
+        youtubelink: '0',
+        hls: '0',
+        supported_hosts: '0'
+      })
+    ).toBeNull();
+
+    // Misma URL con embed = 1 e idioma LAT -> DUPLICADA
+    expect(
+      findDuplicateDooplexRow(existingRows, {
+        link: 'http://www.vidara.so/v/abc123/',
+        lang: 'lat',
+        embed: '1',
+        youtubelink: null,
+        hls: '',
+        supported_hosts: false
+      })
+    ).toEqual(existingRows[0]);
+
+    // Una vez registrados ambos modos (embed=1 y supported_hosts=1), repetir supported_hosts=1 -> DUPLICADA
+    const bothRows = [
+      ...existingRows,
+      {
+        id: 11,
+        link: 'https://vidara.so/v/abc123',
+        lang: 'LAT',
+        embed: '0',
+        youtubelink: '0',
+        hls: '0',
+        supported_hosts: '1'
+      }
+    ];
+    expect(
+      findDuplicateDooplexRow(bothRows, {
+        link: 'https://vidara.so/v/abc123',
+        lang: 'LAT',
+        embed: 0,
+        youtubelink: 0,
+        hls: 0,
+        supported_hosts: 1
+      })
+    ).toEqual(bothRows[1]);
+
+    // Array JSON de supported_hosts coincide con cadena JSON serializada
+    expect(
+      buildDooplexDuplicateKey({
+        link: 'https://vidara.so/v/abc123',
+        lang: 'LAT',
+        embed: 0,
+        supported_hosts: ['streamwish']
+      })
+    ).toBe('https://vidara.so/v/abc123|LAT|0|0|0|["streamwish"]');
+
+    // Wrapper async findDooplexDuplicateResponse respeta opt-out y devuelve contrato unificado
+    const dupRes = await findDooplexDuplicateResponse(
+      async () => bothRows,
+      { link: 'https://vidara.so/v/abc123' },
+      { link: 'https://vidara.so/v/abc123', lang: 'LAT', embed: '1', youtubelink: '0', hls: '0', supportedHosts: '0' }
+    );
+    expect(dupRes).toEqual(buildDuplicateResponse({ id: '10' }));
+
+    const skippedRes = await findDooplexDuplicateResponse(
+      async () => bothRows,
+      { check_duplicate: false },
+      { link: 'https://vidara.so/v/abc123', lang: 'LAT', embed: '1', youtubelink: '0', hls: '0', supportedHosts: '0' }
+    );
+    expect(skippedRes).toBeNull();
+  });
+
+  it('findDuplicateCompositeRow y findCompositeDuplicateResponse protegen Docines y PlusMovie por clave compuesta', () => {
+    const docinesRows = [{ id: 5, url: 'https://streamwish.to/e/xyz', quality: 'LAT' }];
+    expect(
+      findDuplicateCompositeRow(docinesRows, 'url', 'https://www.streamwish.to/e/xyz/', [
+        { column: 'quality', value: 'SUB' }
+      ])
+    ).toBeNull();
+    expect(
+      findCompositeDuplicateResponse(docinesRows, {}, 'url', 'http://streamwish.to/e/xyz', [
+        { column: 'quality', value: 'lat' }
+      ])
+    ).toEqual(buildDuplicateResponse({ id: '5' }));
+
+    const plusmovieRows = [{ video_file_id: 77, file_url: 'https://uqload.vc/embed-123.html', label: 'LAT' }];
+    expect(
+      findCompositeDuplicateResponse(
+        plusmovieRows,
+        {},
+        'file_url',
+        'https://www.uqload.vc/embed-123.html',
+        [{ column: 'label', value: 'lat' }],
+        'video_file_id'
+      )
+    ).toEqual(buildDuplicateResponse({ video_file_id: '77' }));
   });
 });

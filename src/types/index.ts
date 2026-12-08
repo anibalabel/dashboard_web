@@ -136,6 +136,11 @@ export interface DooplexRegisterPayload {
   header: string;
   link: string;
   lang: string;
+  embed?: string | number;
+  youtubelink?: string | number;
+  hls?: string | number;
+  supported_hosts?: string | number;
+  check_duplicate?: boolean;
 }
 
 export interface PlusmovieRegisterPayload {
@@ -189,6 +194,7 @@ export interface DooplexAnimeRegisterPayload {
   youtubelink?: string | number;
   hls?: string | number;
   supported_hosts?: string | number;
+  check_duplicate?: boolean;
 }
 
 export interface DooplexAnimeVideo {
