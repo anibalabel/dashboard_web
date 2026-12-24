@@ -8,10 +8,11 @@ export const QUALITY_OPTIONS = [
 export const HEADER_OPTIONS = [
   { value: 'Otros', label: 'Ninguno' },
   { value: 'SuperVideo', label: 'SuperVideo' },
-  { value: 'EarnVids', label: 'EarnVids / VidHide' },
+  { value: 'EarnVids', label: 'EarnVids' },
+  { value: 'VidHide', label: 'VidHide' },
   { value: 'Doodstream', label: 'Doodstream' },
   { value: 'StreamWish', label: 'StreamWish' },
-  { value: 'FileMoon / Bysekoze', label: 'FileMoon / Bysekoze' },
+  { value: 'Byse', label: 'Byse' },
   { value: 'VOE', label: 'VOE' },
   { value: 'Uqload', label: 'Uqload' },
   { value: 'MixDrop', label: 'MixDrop' },

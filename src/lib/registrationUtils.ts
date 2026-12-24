@@ -4,7 +4,7 @@ import {
   isYoutubeUrlOrServer,
 } from './doodstreamUtils';
 
-export const FILEMOON_BYSEKOZE_OPTION = 'FileMoon / Bysekoze';
+export const BYSE_OPTION = 'Byse';
 
 export type DooplexSourceType = 'embed' | 'youtubelink' | 'hls' | 'supported_hosts';
 
@@ -17,7 +17,7 @@ export interface DooplexSourceFlags {
 
 /**
  * Normaliza nombres de servidor/header/calidad heredados o con alias
- * (ej. "Byse", "Byse.sx", "filemoon" -> "FileMoon / Bysekoze", "virda" -> "Vidara").
+ * (ej. "FileMoon / Bysekoze", "Byse.sx", "filemoon" -> "Byse", "virda" -> "Vidara").
  */
 export function normalizeServerLabel(value?: string | null): string {
   if (!value) return '';
@@ -26,7 +26,13 @@ export function normalizeServerLabel(value?: string | null): string {
 
   const low = trimmed.toLowerCase();
   if (/filemoon|byse/i.test(low)) {
-    return FILEMOON_BYSEKOZE_OPTION;
+    return BYSE_OPTION;
+  }
+  if (/^(?:earnvids?|smoothpre)$/i.test(low) || /^earnvids\s*\/\s*vidhide$/i.test(low)) {
+    return 'EarnVids';
+  }
+  if (/^vidhide(?:pro|fast|vip)?$/i.test(low)) {
+    return 'VidHide';
   }
   if (/^(?:vidara|virda)$/i.test(low)) {
     return 'Vidara';

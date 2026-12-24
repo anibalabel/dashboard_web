@@ -500,7 +500,7 @@ export const Sidebar = ({ onClose }: SidebarProps) => {
                   }`}
                 >
                   <ListVideo className="h-4 w-4" />
-                  FileMoon / Bysekoze
+                  Byse
                 </Link>
                 <Link
                   to="/servidores/vidara"

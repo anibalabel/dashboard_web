@@ -422,7 +422,7 @@ export default function ScraperMoviesCinemitas() {
                   <option value="earnvids">EarnVids (smoothpre.com)</option>
                   <option value="uqload">Uqload</option>
                   <option value="vidara">Vidara (vidara.so)</option>
-                  <option value="byse">FileMoon / Bysekoze (bysekoze.com)</option>
+                  <option value="byse">Byse (bysekoze.com)</option>
                   <option value="audinifer">Audinifer (audinifer.com)</option>
                 </select>
               </div>

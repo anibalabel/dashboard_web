@@ -45,10 +45,11 @@ export const PELISPLUS_LA_PRESET_SERVERS = [
   { value: 'all', label: 'Todos los servidores' },
   { value: 'voe', label: 'VOE (voe.sx)' },
   { value: 'streamwish', label: 'StreamWish (streamwish.fun)' },
-  { value: 'vidhide', label: 'VidHide / EarnVids (smoothpre)' },
+  { value: 'vidhide', label: 'VidHide (smoothpre)' },
+  { value: 'earnvids', label: 'EarnVids (smoothpre)' },
   { value: 'vidara', label: 'Vidara (vidara.so)' },
   { value: 'mixdrop', label: 'MixDrop (mixdrop.ps)' },
-  { value: 'filemoon', label: 'FileMoon / Bysekoze' },
+  { value: 'filemoon', label: 'Byse (bysekoze)' },
   { value: 'filelions', label: 'Filelions' },
   { value: 'streamtape', label: 'Streamtape' },
   { value: 'uqload', label: 'Uqload (uqload.vc)' },
@@ -356,13 +357,7 @@ export function matchesPelisplusLaServer(option: PelisplusLaOption, targetServer
   }
 
   if (target === 'vidhide') {
-    return (
-      srv.includes('vidhide') ||
-      srv.includes('earnvids') ||
-      srv.includes('smoothpre') ||
-      /(?:vidhide|earnvids|earnvid|smoothpre|dhtpre|peytonepre|movearnpre|mivalyo)/.test(raw) ||
-      /(?:vidhide|earnvids|earnvid|smoothpre|dhtpre|peytonepre|movearnpre|mivalyo)/.test(formatted)
-    );
+    return srv.includes('vidhide') || /vidhide/.test(raw);
   }
 
   if (target === 'vidara') {
@@ -414,8 +409,7 @@ export function matchesPelisplusLaServer(option: PelisplusLaOption, targetServer
     return (
       srv.includes('earnvids') ||
       srv.includes('smoothpre') ||
-      /(?:earnvids|earnvid|smoothpre)/.test(raw) ||
-      /(?:earnvids|earnvid|smoothpre)/.test(formatted)
+      /(?:earnvids|earnvid|smoothpre|dhtpre|peytonepre|movearnpre|mivalyo)/.test(raw)
     );
   }
 

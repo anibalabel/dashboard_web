@@ -302,9 +302,10 @@ export default function ScraperAnimeOnlineNinja() {
                   className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 border p-2 bg-white"
                 >
                   <option value="STREAMWISH">Streamwish</option>
-                  <option value="EARNVIDS">Earnvids</option>
+                  <option value="EARNVIDS">EarnVids</option>
+                  <option value="VIDHIDE">VidHide</option>
                   <option value="UQLOAD">Uqload</option>
-                  <option value="FILEMOON">FileMoon / Bysekoze</option>
+                  <option value="FILEMOON">Byse</option>
                   <option value="MP4UPLOAD">Mp4upload</option>
                   <option value="ZOPLAYER">ZOPlayer</option>
                 </select>

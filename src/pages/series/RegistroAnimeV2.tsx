@@ -776,7 +776,7 @@ export default function RegistroAnimeV2() {
                 value={urls}
                 onChange={(e) => setUrls(e.target.value)}
                 className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 border p-2 font-mono text-xs"
-                placeholder={`--------------------------------------------------------------------\nEPISODIO 1 [T1·E1] - Capítulo 1\n--------------------------------------------------------------------\n  • [1080p HD] [Español España] Voe -> https://voe.sx/e/bjvd6oxwbz4k\n  • [1080p HD] [Subtitulado] FileMoon / Bysekoze -> https://bysekoze.com/e/6wbosve3hlry`}
+                placeholder={`--------------------------------------------------------------------\nEPISODIO 1 [T1·E1] - Capítulo 1\n--------------------------------------------------------------------\n  • [1080p HD] [Español España] Voe -> https://voe.sx/e/bjvd6oxwbz4k\n  • [1080p HD] [Subtitulado] Byse -> https://bysekoze.com/e/6wbosve3hlry`}
               ></textarea>
 
               <button

@@ -273,7 +273,7 @@ export default function Byse() {
           <div className="bg-indigo-600 p-2 rounded-lg">
             <Folder className="h-8 w-8 text-white" />
           </div>
-          <h1 className="text-3xl font-bold text-gray-900">Gestor FileMoon / Bysekoze</h1>
+          <h1 className="text-3xl font-bold text-gray-900">Gestor Byse</h1>
         </div>
         <div className="flex gap-2">
           <button

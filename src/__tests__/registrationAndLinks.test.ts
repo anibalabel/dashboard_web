@@ -5,7 +5,7 @@ import { DEFAULT_EARNVIDS_BASE, setEarnvidsBaseUrl } from '../lib/earnvidsUtils'
 import { DEFAULT_STREAMWISH_BASE, setStreamwishBaseUrl } from '../lib/streamwishUtils';
 import {
   buildDooplexSourceFlags,
-  FILEMOON_BYSEKOZE_OPTION,
+  BYSE_OPTION,
   formatV2ServerValue,
   getDooplexSourceBadgeLabel,
   inferSourceFromSelection,
@@ -101,10 +101,16 @@ describe('Canonical Server Link Normalization (All 9 Required Servers)', () => {
   });
 });
 
-describe('Constants & Registration Helpers (FileMoon / Bysekoze, YouTube, Vidara)', () => {
-  it('reemplaza Byse/Byse.sx por FileMoon / Bysekoze e incluye YouTube y Vidara en Header y Calidad', () => {
-    expect(SERVER_OPTIONS.some((o) => o.value === FILEMOON_BYSEKOZE_OPTION && o.label === FILEMOON_BYSEKOZE_OPTION)).toBe(true);
-    expect(HEADER_OPTIONS.some((o) => o.value === FILEMOON_BYSEKOZE_OPTION && o.label === FILEMOON_BYSEKOZE_OPTION)).toBe(true);
+describe('Constants & Registration Helpers (Byse, EarnVids, VidHide, YouTube, Vidara)', () => {
+  it('separa EarnVids y VidHide, usa Byse en lugar de FileMoon / Bysekoze e incluye YouTube y Vidara en Header y Calidad', () => {
+    expect(SERVER_OPTIONS.some((o) => o.value === BYSE_OPTION && o.label === BYSE_OPTION)).toBe(true);
+    expect(HEADER_OPTIONS.some((o) => o.value === BYSE_OPTION && o.label === BYSE_OPTION)).toBe(true);
+
+    expect(SERVER_OPTIONS.some((o) => o.value === 'EarnVids' && o.label === 'EarnVids')).toBe(true);
+    expect(HEADER_OPTIONS.some((o) => o.value === 'EarnVids' && o.label === 'EarnVids')).toBe(true);
+
+    expect(SERVER_OPTIONS.some((o) => o.value === 'VidHide' && o.label === 'VidHide')).toBe(true);
+    expect(HEADER_OPTIONS.some((o) => o.value === 'VidHide' && o.label === 'VidHide')).toBe(true);
 
     expect(SERVER_OPTIONS.some((o) => o.value === 'YouTube')).toBe(true);
     expect(HEADER_OPTIONS.some((o) => o.value === 'YouTube')).toBe(true);
@@ -118,14 +124,20 @@ describe('Constants & Registration Helpers (FileMoon / Bysekoze, YouTube, Vidara
     expect(HEADER_OPTIONS.some((o) => o.value === 'FLYFILE' && o.label === 'FLYFILE')).toBe(true);
     expect(SERVER_OPTIONS).toEqual(HEADER_OPTIONS);
 
-    expect(SERVER_OPTIONS.some((o) => /^byse(?:\.sx)?$/i.test(o.value) || /^byse$/i.test(o.label))).toBe(false);
-    expect(HEADER_OPTIONS.some((o) => /^byse(?:\.sx)?$/i.test(o.value) || /^byse$/i.test(o.label))).toBe(false);
+    expect(SERVER_OPTIONS.some((o) => /filemoon|byse\.sx/i.test(o.value) || /filemoon/i.test(o.label))).toBe(false);
+    expect(HEADER_OPTIONS.some((o) => /filemoon|byse\.sx/i.test(o.value) || /filemoon/i.test(o.label))).toBe(false);
+    expect(SERVER_OPTIONS.some((o) => /earnvids\s*\/\s*vidhide/i.test(o.label))).toBe(false);
+    expect(HEADER_OPTIONS.some((o) => /earnvids\s*\/\s*vidhide/i.test(o.label))).toBe(false);
   });
 
   it('normaliza etiquetas heredadas de servidor y deduce source correctamente', () => {
-    expect(normalizeServerLabel('Byse')).toBe('FileMoon / Bysekoze');
-    expect(normalizeServerLabel('Byse.sx')).toBe('FileMoon / Bysekoze');
-    expect(normalizeServerLabel('filemoon')).toBe('FileMoon / Bysekoze');
+    expect(normalizeServerLabel('Byse')).toBe('Byse');
+    expect(normalizeServerLabel('Byse.sx')).toBe('Byse');
+    expect(normalizeServerLabel('filemoon')).toBe('Byse');
+    expect(normalizeServerLabel('FileMoon / Bysekoze')).toBe('Byse');
+    expect(normalizeServerLabel('earnvids')).toBe('EarnVids');
+    expect(normalizeServerLabel('EarnVids / VidHide')).toBe('EarnVids');
+    expect(normalizeServerLabel('vidhide')).toBe('VidHide');
     expect(normalizeServerLabel('virda')).toBe('Vidara');
     expect(normalizeServerLabel('youtube')).toBe('YouTube');
     expect(normalizeServerLabel('primeload')).toBe('Primeload');
@@ -136,7 +148,9 @@ describe('Constants & Registration Helpers (FileMoon / Bysekoze, YouTube, Vidara
     expect(inferSourceFromSelection('YouTube')).toBe('youtubelink');
     expect(inferSourceFromSelection('Vidara')).toBe('supported_hosts');
     expect(inferSourceFromSelection('virda')).toBe('supported_hosts');
-    expect(inferSourceFromSelection('FileMoon / Bysekoze')).toBe('embed');
+    expect(inferSourceFromSelection('Byse')).toBe('embed');
+    expect(inferSourceFromSelection('EarnVids')).toBe('embed');
+    expect(inferSourceFromSelection('VidHide')).toBe('embed');
   });
 
   it('prepareRegistrationLink asigna URLs canónicas y banderas de base de datos (youtubelink / supported_hosts)', () => {
@@ -164,14 +178,36 @@ describe('Constants & Registration Helpers (FileMoon / Bysekoze, YouTube, Vidara
 
     const byse = prepareRegistrationLink({
       url: 'https://bysesukior.com/e/bs999',
-      server: 'Byse.sx',
-      header: 'Byse',
+      server: 'FileMoon / Bysekoze',
+      header: 'Byse.sx',
       source: 'embed'
     });
-    expect(byse.server).toBe('FileMoon / Bysekoze');
-    expect(byse.header).toBe('FileMoon / Bysekoze');
+    expect(byse.server).toBe('Byse');
+    expect(byse.header).toBe('Byse');
     expect(byse.link).toBe('https://bysekoze.com/e/bs999');
     expect(byse.sourceFlags).toEqual({ embed: '1', youtubelink: '0', hls: '0', supported_hosts: '0' });
+
+    const vidhide = prepareRegistrationLink({
+      url: 'https://vidhidepro.com/e/vh555',
+      server: 'VidHide',
+      header: 'VidHide',
+      source: 'embed'
+    });
+    expect(vidhide.server).toBe('VidHide');
+    expect(vidhide.header).toBe('VidHide');
+    expect(vidhide.link).toBe('https://smoothpre.com/v/vh555');
+    expect(vidhide.sourceFlags).toEqual({ embed: '1', youtubelink: '0', hls: '0', supported_hosts: '0' });
+
+    const earnvids = prepareRegistrationLink({
+      url: 'https://earnvids.com/d/ev678',
+      server: 'EarnVids',
+      header: 'EarnVids',
+      source: 'embed'
+    });
+    expect(earnvids.server).toBe('EarnVids');
+    expect(earnvids.header).toBe('EarnVids');
+    expect(earnvids.link).toBe('https://smoothpre.com/v/ev678');
+    expect(earnvids.sourceFlags).toEqual({ embed: '1', youtubelink: '0', hls: '0', supported_hosts: '0' });
 
     const primeload = prepareRegistrationLink({
       url: 'https://primeload.co/e/pl123',
@@ -213,10 +249,10 @@ EPISODIO 1 [T1·E1] - Inicio
 
     expect(items[0]).toMatchObject({ server: '1080p HD Vidara', header: 'Vidara', link: 'https://vidara.so/v/vr111', source: 'supported_hosts', lang: 'LAT' });
     expect(items[1]).toMatchObject({ server: '1080p HD YouTube', header: 'YouTube', link: 'https://www.youtube.com/watch?v=abc123XYZ00', source: 'youtubelink', lang: 'CAST' });
-    expect(items[2]).toMatchObject({ server: '1080p HD FileMoon / Bysekoze', header: 'FileMoon / Bysekoze', link: 'https://bysekoze.com/e/bs222', source: 'embed', lang: 'SUB' });
+    expect(items[2]).toMatchObject({ server: '1080p HD Byse', header: 'Byse', link: 'https://bysekoze.com/e/bs222', source: 'embed', lang: 'SUB' });
     expect(items[3]).toMatchObject({ server: '1080p HD UQLoad', link: 'https://uqload.vc/embed-uq333.html' });
     expect(items[4]).toMatchObject({ server: '1080p HD MixDrop', link: 'https://mixdrop.ps/e/mx444' });
-    expect(items[5]).toMatchObject({ server: '1080p HD VidHide', link: 'https://smoothpre.com/v/vh555' });
+    expect(items[5]).toMatchObject({ server: '1080p HD VidHide', header: 'VidHide', link: 'https://smoothpre.com/v/vh555' });
     expect(items[6]).toMatchObject({ server: '1080p HD StreamWish', link: 'https://streamwish.fun/e/sw666' });
     expect(items[7]).toMatchObject({ server: '1080p HD VOE', link: 'https://voe.sx/e/vo777' });
     expect(items[8]).toMatchObject({ server: '1080p HD DoodStream', link: 'https://playmogo.com/e/dd888' });

@@ -243,6 +243,7 @@ export default function ScraperAnimeGratis() {
                   >
                     <option value="TODOS">Todos</option>
                     <option value="EARNVIDS">EarnVids</option>
+                    <option value="VIDHIDE">VidHide</option>
                     <option value="DOODSTREAM">Doodstream</option>
                     <option value="MEGA">Mega</option>
                     <option value="STREAMTAPE">Streamtape</option>
@@ -250,7 +251,7 @@ export default function ScraperAnimeGratis() {
                     <option value="VOE">Voe</option>
                     <option value="MAILRU">Mailru</option>
                     <option value="HLS">HLS</option>
-                    <option value="BYSE">FileMoon / Bysekoze</option>
+                    <option value="BYSE">Byse</option>
                     <option value="UQLOAD">Uqload</option>
                     <option value="UPNSHARE">Upnshare</option>
                     <option value="MP4UPLOAD">Mp4upload</option>

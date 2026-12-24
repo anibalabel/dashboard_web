@@ -11,6 +11,7 @@ import {
   normalizePelisplusLaServerFilter,
   isPelisplusLaServerFilterActive,
   formatPelisplusLaOptionUrl,
+  PELISPLUS_LA_PRESET_SERVERS,
 } from '../lib/pelisplusLaUtils';
 import { DEFAULT_STREAMWISH_BASE, setStreamwishBaseUrl } from '../lib/streamwishUtils';
 
@@ -436,8 +437,13 @@ describe('PelisplusHD.la Utils - Series & Episodios', () => {
     expect(parsed.options[2].serverName).toBe('vidhide');
     expect(parsed.options[2].formattedUrl).toBe('https://smoothpre.com/v/test333');
     expect(matchesPelisplusLaServer(parsed.options[2], 'vidhide')).toBe(true);
+    expect(matchesPelisplusLaServer(parsed.options[2], 'earnvids')).toBe(false);
     expect(parsed.options[3].serverName).toBe('vidara');
     expect(parsed.options[3].formattedUrl).toBe('https://vidara.so/v/test444');
     expect(matchesPelisplusLaServer(parsed.options[3], 'vidara')).toBe(true);
+
+    expect(PELISPLUS_LA_PRESET_SERVERS.some((s) => s.value === 'vidhide')).toBe(true);
+    expect(PELISPLUS_LA_PRESET_SERVERS.some((s) => s.value === 'earnvids')).toBe(true);
+    expect(PELISPLUS_LA_PRESET_SERVERS.some((s) => s.value === 'filemoon' && s.label.startsWith('Byse'))).toBe(true);
   });
 });

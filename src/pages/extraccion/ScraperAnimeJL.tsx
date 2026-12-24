@@ -17,9 +17,9 @@ interface EpisodeLink {
 }
 
 const SERVER_MAP: Record<string, string> = {
-  'bysezoxexe': 'FileMoon / Bysekoze',
-  'byse': 'FileMoon / Bysekoze',
-  'filemoon': 'FileMoon / Bysekoze',
+  'bysezoxexe': 'Byse',
+  'byse': 'Byse',
+  'filemoon': 'Byse',
   'uqload': 'Uqload',
   'hgcloud.to': 'StreamWish',
   'streamwish': 'StreamWish',
@@ -31,6 +31,7 @@ const SERVER_MAP: Record<string, string> = {
   'burstcloud.co': 'Burstcloud',
   'earnvids': 'EarnVids',
   'smoothpre': 'EarnVids',
+  'vidhide': 'VidHide',
   'vidara': 'Vidara',
   'mixdrop': 'MixDrop',
   'playmogo': 'DoodStream'
@@ -76,7 +77,7 @@ export default function ScraperAnimeJL() {
     setResults([]);
 
     try {
-      let baseUrl = url.endsWith('/') ? url.slice(0, -1) : url;
+      const baseUrl = url.endsWith('/') ? url.slice(0, -1) : url;
       addLog(`Iniciando petición a: ${baseUrl}`);
       
       let html = '';
@@ -154,7 +155,7 @@ export default function ScraperAnimeJL() {
           const srcMatch = iframeHtml.match(/src="([^"]+)"/);
           
           if (srcMatch) {
-            let videoUrl = srcMatch[1].trim();
+            const videoUrl = srcMatch[1].trim();
             // sometimes URL might have backticks or spaces inside the string in user prompt, but let's just trim
             
             const serverName = getServerName(videoUrl);
