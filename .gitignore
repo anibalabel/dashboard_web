@@ -31,3 +31,6 @@ apiweb/
 *.sw?
 PELISPLUSHD_BZ_SCRAPE_SPEC.md
 public/app-streamnexus.apk
+torrents/
+public/torrents/
+dist/torrents/

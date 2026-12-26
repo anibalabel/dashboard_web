@@ -1,6 +1,6 @@
 import { Link, useLocation } from 'react-router-dom';
 import { useState } from 'react';
-import { LayoutDashboard, Clapperboard, Film, FileVideo, ChevronDown, ChevronRight, ListVideo, DownloadCloud, Smartphone, Wrench, Link as LinkIcon, Globe, Flame, CloudUpload } from 'lucide-react';
+import { LayoutDashboard, Clapperboard, Film, FileVideo, ChevronDown, ChevronRight, ListVideo, DownloadCloud, Smartphone, Wrench, Link as LinkIcon, Globe, Flame, CloudUpload, FileDown } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 
 interface SidebarProps {
@@ -52,6 +52,19 @@ export const Sidebar = ({ onClose }: SidebarProps) => {
           >
             <Smartphone className="h-5 w-5" />
             Version App
+          </Link>
+
+          <Link
+            to="/torrent"
+            onClick={onClose}
+            className={`flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-md transition-colors ${
+              location.pathname === '/torrent'
+                ? 'bg-blue-50 text-blue-700'
+                : 'text-gray-700 hover:bg-gray-100 hover:text-gray-900'
+            }`}
+          >
+            <FileDown className="h-5 w-5" />
+            Torrent
           </Link>
 
           <div className="pt-4">

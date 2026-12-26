@@ -14,6 +14,7 @@ import {
 } from './duplicateCheck';
 import { loadEnvFiles } from './env';
 import { handleUploadApkRequest } from './uploadHandler';
+import { handleTorrentApiRequest, handleTorrentFileRequest, resolveTorrentsDir } from './torrentHandler';
 import { handleUqloadRequest } from './uqloadHandler';
 import { isValidStreamNexusVersion } from '../src/lib/versioning';
 
@@ -1382,6 +1383,7 @@ async function handleUpdateVersion(req: IncomingMessage, res: ServerResponse, st
 
 export interface HandleApiOptions {
   staticDir?: string;
+  torrentsDir?: string;
   pathnameOverride?: string;
 }
 
@@ -1398,6 +1400,7 @@ const CANONICAL_API_ROUTES = new Set([
   '/login_plusmovie',
   '/update_version',
   '/upload_app',
+  '/torrent',
   '/uqload',
   '/uqload/upload',
   '/uqload/sub',
@@ -1431,12 +1434,17 @@ export async function handleApiRequest(
 
   const parsedUrl = new URL(req.url, 'http://localhost');
   const pathname = options.pathnameOverride || parsedUrl.pathname;
+  const staticDir = path.resolve(options.staticDir || path.join(process.cwd(), 'dist'));
+  const torrentsDir = resolveTorrentsDir(staticDir, options.torrentsDir);
+
+  if (await handleTorrentFileRequest(req, res, torrentsDir, pathname)) {
+    return true;
+  }
+
   const routeKey = normalizeApiRoute(pathname);
   if (!routeKey) {
     return false;
   }
-
-  const staticDir = path.resolve(options.staticDir || path.join(process.cwd(), 'dist'));
 
   if (req.method === 'OPTIONS') {
     sendJson(res, 200, { ok: true });
@@ -1479,6 +1487,9 @@ export async function handleApiRequest(
       return true;
     case '/upload_app':
       await handleUploadApkRequest(req, res, staticDir, parsedUrl.searchParams);
+      return true;
+    case '/torrent':
+      await handleTorrentApiRequest(req, res, torrentsDir, parsedUrl.searchParams);
       return true;
     case '/uqload':
     case '/uqload/upload':

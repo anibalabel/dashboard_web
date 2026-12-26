@@ -44,6 +44,7 @@ import Vidara from "@/pages/servidores/Vidara";
 import Uqload from "@/pages/servidores/Uqload";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import VersionApp from "@/pages/VersionApp";
+import Torrent from "@/pages/Torrent";
 import UqloadMod from "@/pages/herramientas/UqloadMod";
 import UrlsMod from "@/pages/herramientas/UrlsMod";
 import Dominios from "@/pages/herramientas/Dominios";
@@ -60,6 +61,7 @@ export default function App() {
         <Route element={<ProtectedRoute><DashboardLayout /></ProtectedRoute>}>
           <Route path="/" element={<Home />} />
           <Route path="/version-app" element={<VersionApp />} />
+          <Route path="/torrent" element={<Torrent />} />
           <Route path="/series/registro-doble" element={<RegistroDoble />} />
           <Route path="/series/registro-doble-update" element={<RegistroDobleUpdate />} />
           <Route path="/series/registro-dooplex" element={<RegistroDooplex />} />

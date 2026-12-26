@@ -23,10 +23,12 @@ const MIME_TYPES: Record<string, string> = {
   '.ttf': 'font/ttf',
   '.txt': 'text/plain; charset=utf-8',
   '.apk': 'application/vnd.android.package-archive',
+  '.torrent': 'application/x-bittorrent',
 };
 
 export interface NodeAppOptions {
   distDir?: string;
+  torrentsDir?: string;
   basePath?: string;
 }
 
@@ -113,7 +115,7 @@ export function createNodeAppHandler(options: NodeAppOptions = {}) {
       return;
     }
 
-    if (await handleApiRequest(req, res, { staticDir: distDir, pathnameOverride: pathname })) {
+    if (await handleApiRequest(req, res, { staticDir: distDir, torrentsDir: options.torrentsDir, pathnameOverride: pathname })) {
       return;
     }
 
