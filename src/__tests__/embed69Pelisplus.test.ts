@@ -331,9 +331,9 @@ describe('PelisplusHD.bz Movies & Series Scraper Helpers', () => {
 
     const vidhighUrls = await resolveEmbed69Urls(parsed!, 'vidhigh');
     expect(vidhighUrls).toEqual({
-      lat: 'https://vidhigh-player.com/CmMiQa7IiHY',
-      cast: 'https://vidhigh-player.com/-QiiSg4jetg',
-      sub: 'https://vidhigh-player.com/GCIDGK8PBBg',
+      lat: 'https://smoothpre.com/v/CmMiQa7IiHY',
+      cast: 'https://smoothpre.com/v/-QiiSg4jetg',
+      sub: 'https://smoothpre.com/v/GCIDGK8PBBg',
     });
 
     const voeUrls = await resolveEmbed69Urls(parsed!, 'voe');
@@ -341,9 +341,12 @@ describe('PelisplusHD.bz Movies & Series Scraper Helpers', () => {
     expect(voeUrls.cast).toMatch(/^https:\/\/voe\.sx\//);
     expect(voeUrls.sub).toMatch(/^https:\/\/voe\.sx\//);
 
-    // No sobrescribe vidhigh-player.com aunque se pase otro serverName
-    expect(formatDoodstreamUrl('https://vidhigh-player.com/CmMiQa7IiHY', 'vidhide')).toBe(
-      'https://vidhigh-player.com/CmMiQa7IiHY'
+    // Normaliza vidhigh-player.com -> https://smoothpre.com/v/VIDEO_ID
+    expect(formatDoodstreamUrl('https://vidhigh-player.com/CmMiQa7IiHY')).toBe(
+      'https://smoothpre.com/v/CmMiQa7IiHY'
+    );
+    expect(formatDoodstreamUrl('https://vidhigh-player.com/-QiiSg4jetg', 'VidHigh')).toBe(
+      'https://smoothpre.com/v/-QiiSg4jetg'
     );
 
     // Detecta Access denied explícito si no hay dataLink

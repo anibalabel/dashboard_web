@@ -210,7 +210,7 @@ describe('Constants & Registration Helpers (Byse, EarnVids, VidHide, YouTube, Vi
     });
     expect(vidhigh.server).toBe('VidHigh');
     expect(vidhigh.header).toBe('VidHigh');
-    expect(vidhigh.link).toBe('https://vidhigh-player.com/CmMiQa7IiHY');
+    expect(vidhigh.link).toBe('https://smoothpre.com/v/CmMiQa7IiHY');
     expect(vidhigh.sourceFlags).toEqual({ embed: '1', youtubelink: '0', hls: '0', supported_hosts: '0' });
 
     const earnvids = prepareRegistrationLink({
