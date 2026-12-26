@@ -10,6 +10,7 @@ export const HEADER_OPTIONS = [
   { value: 'SuperVideo', label: 'SuperVideo' },
   { value: 'EarnVids', label: 'EarnVids' },
   { value: 'VidHide', label: 'VidHide' },
+  { value: 'VidHigh', label: 'VidHigh' },
   { value: 'Doodstream', label: 'Doodstream' },
   { value: 'StreamWish', label: 'StreamWish' },
   { value: 'Byse', label: 'Byse' },

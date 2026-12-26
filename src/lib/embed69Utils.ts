@@ -269,8 +269,53 @@ function aesDecryptCBCSync(ciphertextWithIvBase64: string, keyBytes: Uint8Array)
 
 export interface Embed69ServerItem {
   servername: string;
-  link: string;
+  link: string | { link?: string };
   type?: string;
+}
+
+function extractRawServerLink(linkValue: unknown): string {
+  if (typeof linkValue === 'object' && linkValue !== null && 'link' in linkValue) {
+    return String((linkValue as { link?: unknown }).link ?? '');
+  }
+  return typeof linkValue === 'string' ? linkValue : '';
+}
+
+function extractBalancedArrayLiteral(html: string, varRegex: RegExp): string | null {
+  const match = varRegex.exec(html);
+  if (!match || match.index === undefined) return null;
+  const openIdx = html.indexOf('[', match.index);
+  if (openIdx === -1) return null;
+
+  let depth = 0;
+  let inQuote: '"' | "'" | '`' | null = null;
+  let escaped = false;
+
+  for (let i = openIdx; i < html.length; i++) {
+    const ch = html[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (inQuote) {
+      if (ch === '\\') {
+        escaped = true;
+      } else if (ch === inQuote) {
+        inQuote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      inQuote = ch;
+    } else if (ch === '[') {
+      depth++;
+    } else if (ch === ']') {
+      depth--;
+      if (depth === 0) {
+        return html.slice(openIdx, i + 1);
+      }
+    }
+  }
+  return null;
 }
 
 export interface Embed69LanguageGroup {
@@ -377,13 +422,13 @@ export async function parseAndDecryptEmbed69(
   iframeHtml: string,
   onLog?: (msg: string) => void
 ): Promise<Embed69LanguageGroup[] | null> {
-  // 1. Locate data array in the HTML
-  const dataMatch =
-    iframeHtml.match(/(?:let|const|var)\s+dataLink\s*=\s*(\[[\s\S]*?\]);/) ||
-    iframeHtml.match(/(?:let|const|var)\s+sortedEmbeds\s*=\s*(\[[\s\S]*?\]);/) ||
-    iframeHtml.match(/(?:let|const|var)\s+data\s*=\s*(\[[\s\S]*?\]);/);
+  // 1. Locate data array in the HTML (balanced brackets support IIFE wrapper, slashes, and optional semicolons)
+  const rawArrayLiteral =
+    extractBalancedArrayLiteral(iframeHtml, /(?:let|const|var)\s+dataLink\s*=\s*\[/) ||
+    extractBalancedArrayLiteral(iframeHtml, /(?:let|const|var)\s+sortedEmbeds\s*=\s*\[/) ||
+    extractBalancedArrayLiteral(iframeHtml, /(?:let|const|var)\s+data\s*=\s*\[/);
 
-  if (!dataMatch) {
+  if (!rawArrayLiteral) {
     if (isEmbed69BotChallenge(iframeHtml)) {
       throw new Error(
         'Embed69 devolvió una página anti-bot (Anubis: "Making sure you\'re not a bot!") en lugar del reproductor. ' +
@@ -393,14 +438,21 @@ export async function parseAndDecryptEmbed69(
     if (isCloudflareChallengeHtml(iframeHtml)) {
       throw new Error('Embed69 devolvió un bloqueo activo de Cloudflare.');
     }
+    if (/access denied/i.test(iframeHtml)) {
+      throw new Error('Embed69 devolvió "Access denied" en lugar del reproductor.');
+    }
     return null;
   }
 
   let parsedData: Embed69LanguageGroup[];
   try {
-    parsedData = new Function(`return ${dataMatch[1]}`)();
+    parsedData = JSON.parse(rawArrayLiteral);
   } catch {
-    return null;
+    try {
+      parsedData = new Function(`return ${rawArrayLiteral}`)();
+    } catch {
+      return null;
+    }
   }
 
   if (!Array.isArray(parsedData) || parsedData.length === 0) {
@@ -448,8 +500,10 @@ export async function parseAndDecryptEmbed69(
     const decryptList = (items?: Embed69ServerItem[]) => {
       if (!Array.isArray(items)) return;
       for (const item of items) {
-        if (item && typeof item.link === 'string' && !normalizeValidHttpUrl(item.link)) {
-          const dec = aesDecryptCBCSync(item.link, aesKeyBytes!);
+        if (!item) continue;
+        const rawLink = extractRawServerLink(item.link);
+        if (rawLink && !normalizeValidHttpUrl(rawLink)) {
+          const dec = aesDecryptCBCSync(rawLink, aesKeyBytes!);
           if (dec) {
             item.link = dec.replace(/`/g, '').trim();
           }
@@ -472,6 +526,7 @@ const EMBED69_SERVER_ALIAS_MAP: Record<string, string[]> = {
   streamwish: ['streamwish', 'embedwish', 'wishembed', 'hgcloud', 'hglink', 'swishsrv'],
   earnvids: ['earnvids', 'earnvid', 'smoothpre', 'vidhide', 'vidhidepro', 'dhtpre', 'peytonepre', 'movearnpre', 'morencius'],
   vidhide: ['vidhide', 'vidhidepro', 'earnvids', 'earnvid', 'smoothpre', 'dhtpre', 'peytonepre', 'movearnpre', 'morencius'],
+  vidhigh: ['vidhigh', 'vidhigh-player'],
   uqload: ['uqload', 'uq', 'uqlink'],
   doodstream: ['doodstream', 'dood', 'ds2play', 'dofast', 'playmogo'],
 };
@@ -496,7 +551,20 @@ function classifyEmbed69Language(langRaw: string): keyof ExtractedLanguageUrls {
   const lang = langRaw.trim().toUpperCase();
   if (lang === 'LAT' || lang === 'LATINO' || lang === 'ES-MX') return 'lat';
   if (lang === 'ESP' || lang === 'CASTELLANO' || lang === 'CAST' || lang === 'ES-ES') return 'cast';
-  if (lang === 'SUB' || lang === 'SUBTITULADO' || lang === 'VOSE' || lang === 'ING' || lang === 'INGLES' || lang === 'EN') {
+  if (
+    lang === 'SUB' ||
+    lang === 'SUBTITULADO' ||
+    lang === 'VOSE' ||
+    lang === 'ING' ||
+    lang === 'INGLES' ||
+    lang === 'EN' ||
+    lang === 'JAP' ||
+    lang === 'JAPONES' ||
+    lang === 'JAPONES SUB' ||
+    lang === 'KOR' ||
+    lang === 'KOREA' ||
+    lang === 'KOREA SUB'
+  ) {
     return 'sub';
   }
   return 'lat';
@@ -528,23 +596,33 @@ export async function resolveEmbed69Urls(
     const candidates = [
       ...(langGroup.sortedEmbeds || []).map((item, idx) => ({
         item,
+        rawLink: extractRawServerLink(item.link),
         isSorted: 1,
+        isDownload: String(item.type || '').toLowerCase() === 'download' ? 1 : 0,
         priority: getEmbed69ServerMatchPriority(String(item.servername || ''), targetServer),
         idx,
       })),
       ...(langGroup.downloadEmbeds || []).map((item, idx) => ({
         item,
+        rawLink: extractRawServerLink(item.link),
         isSorted: 0,
+        isDownload: 1,
         priority: getEmbed69ServerMatchPriority(String(item.servername || ''), targetServer),
         idx,
       })),
     ]
-      .filter((entry) => entry.priority > 0 && Boolean(entry.item.link))
-      .sort((a, b) => b.isSorted - a.isSorted || b.priority - a.priority || a.idx - b.idx);
+      .filter((entry) => entry.priority > 0 && Boolean(entry.rawLink))
+      .sort(
+        (a, b) =>
+          b.isSorted - a.isSorted ||
+          a.isDownload - b.isDownload ||
+          b.priority - a.priority ||
+          a.idx - b.idx
+      );
 
-    for (const { item: server } of candidates) {
+    for (const { item: server, rawLink } of candidates) {
       try {
-        const rawDecoded = extractCleanUrlFromEmbedLink(server.link);
+        const rawDecoded = extractCleanUrlFromEmbedLink(rawLink);
         let cleanUrl = normalizeValidHttpUrl(rawDecoded);
         if (!cleanUrl) {
           options?.onLog?.(

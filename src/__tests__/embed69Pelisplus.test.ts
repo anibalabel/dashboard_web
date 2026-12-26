@@ -168,6 +168,11 @@ describe('Embed69 LINK_CHALLENGE + PoW Decryption & Validation', () => {
     expect(formatDoodstreamUrl('https://morencius.com/embed/u9dubtoyq4vx')).toBe('https://smoothpre.com/v/u9dubtoyq4vx');
     expect(getEmbed69ServerMatchPriority('earnvids', 'earnvids')).toBe(2);
     expect(getEmbed69ServerMatchPriority('vidhide', 'earnvids')).toBe(1);
+    expect(getEmbed69ServerMatchPriority('vidhigh', 'vidhigh')).toBe(2);
+    expect(getEmbed69ServerMatchPriority('vidhigh', 'vidhide')).toBe(0);
+    expect(getEmbed69ServerMatchPriority('vidhigh', 'earnvids')).toBe(0);
+    expect(getEmbed69ServerMatchPriority('rapidvideo', 'rapidvideo')).toBe(2);
+    expect(getEmbed69ServerMatchPriority('download', 'vidhigh')).toBe(0);
     expect(getEmbed69ServerMatchPriority('voe', 'streamwish')).toBe(0);
   });
 
@@ -303,5 +308,47 @@ describe('PelisplusHD.bz Movies & Series Scraper Helpers', () => {
       cast: null,
       sub: 'https://voe.sx/e/sub_ep1',
     });
+  });
+
+  it('soporta el nuevo formato IIFE de Embed69 con guarda anti-bot, vidhigh y prioridades video vs download', async () => {
+    const newFormatHtml = `
+      <script>
+      (function(){
+        let suspect = 0;
+        if(suspect >= 4) {
+          document.documentElement.innerHTML = '<body>Access denied</body>';
+          throw new Error('blocked');
+        }
+        let dataLink = [{"file_id":149480,"video_language":"LAT","sortedEmbeds":[{"servername":"vidhigh","link":"1GMmIQGgG2XuXDv93NcgbtWTV+6Pmpz19ui9naxsY0yRE3aSboQmkcrTtyNeAm48OW+zWZlHDn\\/1PzsuEIRB2A==","type":"video"},{"servername":"voe","link":"EuZUVKF1aAwrYPhrZe4JaeJPvJp+uKlEYOOMIZ9s+lby1mVL8whSOejSP4\\/qKRvU","type":"video"}],"downloadEmbeds":[{"servername":"vidhigh","link":"a8vVwVQBUbYVpLP1eaF0ixL7EkBEyshJgGySHTtiqv3c0hjStQwMixXw\\/vRn75oHKr9dcT5Z1IbADVjgME\\/F6A==","type":"download"}]},{"file_id":149482,"video_language":"ESP","sortedEmbeds":[{"servername":"vidhigh","link":"KjBBKFOqJeMLIAOivRz3Nw7ncpSTkBQQ3ot7dm8PFk79RiaE4jUV6m4CWqr9vaSrDmyfvtYlXom8cEQl0f\\/aAw==","type":"video"},{"servername":"voe","link":"AxUboncg9rGhc8fgbBzNgAv1+IBfM5NIVGA0fyo4SM7PrdQSAljwV7hSL4GLPkTo","type":"video"}],"downloadEmbeds":[{"servername":"vidhigh","link":"FgNk0UpMRwmnftjCmOGlWA80LcRDMxjOkmmpkZYzrR\\/51mm3nt17d3feitUHXPpuOaw+5Nffs1ctOpEwreQXIQ==","type":"download"}]},{"file_id":149481,"video_language":"SUB","sortedEmbeds":[{"servername":"vidhigh","link":"n2AwkxsE4gDZR6cYdUlaUnN4D3Z8hW0PkBI8N\\/sY6NTMPpQLvlsdrq46rjBh4as7U75ILyzL\\/+qQsbH0dyQmHQ==","type":"video"},{"servername":"voe","link":"xnrg\\/qX+AG98z4SdnHEHWodlvNty9o\\/dgraQuG03Rb8RQpXqNraZ1PN\\/Qpqpj+0k","type":"video"}],"downloadEmbeds":[{"servername":"vidhigh","link":"Ipkq7sUiFQbmOQTl2c1c92VDmRPkWpMzIOJhjNQd0Tbn20YTdyDXrfzo7LERf+pojwOsa19VkBuYpGq7bu8Wyw==","type":"download"}]}];
+        const LINK_CHALLENGE = '93de82423086ccd8250b6b319465201b';
+        const LINK_SALT = '6d07665b9850a0db';
+      })();
+      </script>
+    `;
+
+    const parsed = await parseAndDecryptEmbed69(newFormatHtml);
+    expect(parsed).toHaveLength(3);
+
+    const vidhighUrls = await resolveEmbed69Urls(parsed!, 'vidhigh');
+    expect(vidhighUrls).toEqual({
+      lat: 'https://vidhigh-player.com/CmMiQa7IiHY',
+      cast: 'https://vidhigh-player.com/-QiiSg4jetg',
+      sub: 'https://vidhigh-player.com/GCIDGK8PBBg',
+    });
+
+    const voeUrls = await resolveEmbed69Urls(parsed!, 'voe');
+    expect(voeUrls.lat).toBe('https://voe.sx/e/ryzxyjme59rz');
+    expect(voeUrls.cast).toMatch(/^https:\/\/voe\.sx\//);
+    expect(voeUrls.sub).toMatch(/^https:\/\/voe\.sx\//);
+
+    // No sobrescribe vidhigh-player.com aunque se pase otro serverName
+    expect(formatDoodstreamUrl('https://vidhigh-player.com/CmMiQa7IiHY', 'vidhide')).toBe(
+      'https://vidhigh-player.com/CmMiQa7IiHY'
+    );
+
+    // Detecta Access denied explícito si no hay dataLink
+    await expect(
+      parseAndDecryptEmbed69('<body>Access denied</body>')
+    ).rejects.toThrow(/Access denied/i);
   });
 });

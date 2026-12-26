@@ -237,8 +237,10 @@ export default function ScraperPelisplusSeries() {
                     <option value="voe">Voe</option>
                     <option value="filemoon">Byse</option>
                     <option value="streamwish">Streamwish</option>
+                    <option value="doodstream">Doodstream</option>
                     <option value="earnvids">EarnVids</option>
                     <option value="vidhide">VidHide</option>
+                    <option value="vidhigh">VidHigh</option>
                     <option value="uqload">Uqload</option>
                   </select>
                 </div>

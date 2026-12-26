@@ -34,6 +34,9 @@ export function normalizeServerLabel(value?: string | null): string {
   if (/^vidhide(?:pro|fast|vip)?$/i.test(low)) {
     return 'VidHide';
   }
+  if (/^vidhigh(?:-player)?$/i.test(low)) {
+    return 'VidHigh';
+  }
   if (/^(?:vidara|virda)$/i.test(low)) {
     return 'Vidara';
   }

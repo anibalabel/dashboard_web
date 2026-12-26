@@ -112,6 +112,9 @@ describe('Constants & Registration Helpers (Byse, EarnVids, VidHide, YouTube, Vi
     expect(SERVER_OPTIONS.some((o) => o.value === 'VidHide' && o.label === 'VidHide')).toBe(true);
     expect(HEADER_OPTIONS.some((o) => o.value === 'VidHide' && o.label === 'VidHide')).toBe(true);
 
+    expect(SERVER_OPTIONS.some((o) => o.value === 'VidHigh' && o.label === 'VidHigh')).toBe(true);
+    expect(HEADER_OPTIONS.some((o) => o.value === 'VidHigh' && o.label === 'VidHigh')).toBe(true);
+
     expect(SERVER_OPTIONS.some((o) => o.value === 'YouTube')).toBe(true);
     expect(HEADER_OPTIONS.some((o) => o.value === 'YouTube')).toBe(true);
 
@@ -138,6 +141,7 @@ describe('Constants & Registration Helpers (Byse, EarnVids, VidHide, YouTube, Vi
     expect(normalizeServerLabel('earnvids')).toBe('EarnVids');
     expect(normalizeServerLabel('EarnVids / VidHide')).toBe('EarnVids');
     expect(normalizeServerLabel('vidhide')).toBe('VidHide');
+    expect(normalizeServerLabel('vidhigh')).toBe('VidHigh');
     expect(normalizeServerLabel('virda')).toBe('Vidara');
     expect(normalizeServerLabel('youtube')).toBe('YouTube');
     expect(normalizeServerLabel('primeload')).toBe('Primeload');
@@ -197,6 +201,17 @@ describe('Constants & Registration Helpers (Byse, EarnVids, VidHide, YouTube, Vi
     expect(vidhide.header).toBe('VidHide');
     expect(vidhide.link).toBe('https://smoothpre.com/v/vh555');
     expect(vidhide.sourceFlags).toEqual({ embed: '1', youtubelink: '0', hls: '0', supported_hosts: '0' });
+
+    const vidhigh = prepareRegistrationLink({
+      url: 'https://vidhigh-player.com/CmMiQa7IiHY',
+      server: 'vidhigh',
+      header: 'vidhigh',
+      source: 'embed'
+    });
+    expect(vidhigh.server).toBe('VidHigh');
+    expect(vidhigh.header).toBe('VidHigh');
+    expect(vidhigh.link).toBe('https://vidhigh-player.com/CmMiQa7IiHY');
+    expect(vidhigh.sourceFlags).toEqual({ embed: '1', youtubelink: '0', hls: '0', supported_hosts: '0' });
 
     const earnvids = prepareRegistrationLink({
       url: 'https://earnvids.com/d/ev678',
