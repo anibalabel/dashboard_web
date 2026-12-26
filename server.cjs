@@ -227,6 +227,27 @@ var import_node_fs2 = __toESM(require("node:fs"), 1);
 var import_node_path2 = __toESM(require("node:path"), 1);
 var MAX_HEADER_BUFFER = 64 * 1024;
 var MAX_APK_BYTES = Number(process.env.MAX_APK_UPLOAD_BYTES || 200 * 1024 * 1024);
+var APK_UPLOAD_TARGETS = {
+  streamnexus: "app-streamnexus.apk",
+  movflix_iptv: "movflix_iptv.apk"
+};
+var ApkUploadHttpError = class extends Error {
+  status;
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+};
+function resolveApkTargetFilename(targetKey) {
+  const normalized = (targetKey || "").trim().toLowerCase();
+  if (!normalized || normalized === "streamnexus" || normalized === "app-streamnexus") {
+    return APK_UPLOAD_TARGETS.streamnexus;
+  }
+  if (normalized === "movflix_iptv" || normalized === "movflix-iptv" || normalized === "moflix_iptv") {
+    return APK_UPLOAD_TARGETS.movflix_iptv;
+  }
+  throw new ApkUploadHttpError(400, "Destino de aplicaci\xF3n no v\xE1lido");
+}
 function extractBoundary(contentType) {
   if (!contentType || !/multipart\/form-data/i.test(contentType)) {
     return null;
@@ -244,13 +265,6 @@ function parsePartDisposition(headerText) {
     filename: filenameMatch?.[1]
   };
 }
-var ApkUploadHttpError = class extends Error {
-  status;
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-};
 async function streamMultipartApkToFile(req, destinationDir, targetFilename = "app-streamnexus.apk") {
   const boundary = extractBoundary(req.headers["content-type"] ? String(req.headers["content-type"]) : void 0);
   if (!boundary) {
@@ -390,7 +404,7 @@ async function streamMultipartApkToFile(req, destinationDir, targetFilename = "a
     throw err;
   }
 }
-async function handleUploadApkRequest(req, res, staticDir) {
+async function handleUploadApkRequest(req, res, staticDir, searchParams) {
   const setCors = (status, body) => {
     res.statusCode = status;
     res.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -408,7 +422,9 @@ async function handleUploadApkRequest(req, res, staticDir) {
     return;
   }
   try {
-    const saved = await streamMultipartApkToFile(req, staticDir, "app-streamnexus.apk");
+    const targetParam = searchParams?.get("app") ?? searchParams?.get("target");
+    const targetFilename = resolveApkTargetFilename(targetParam);
+    const saved = await streamMultipartApkToFile(req, staticDir, targetFilename);
     const host = req.headers["x-forwarded-host"] || req.headers.host || "localhost";
     const proto = String(req.headers["x-forwarded-proto"] || "https").split(",")[0].trim();
     const url = `${proto}://${host}/${saved.filename}`;
@@ -1929,7 +1945,7 @@ async function handleApiRequest(req, res, options = {}) {
       await handleUpdateVersion(req, res, staticDir);
       return true;
     case "/upload_app":
-      await handleUploadApkRequest(req, res, staticDir);
+      await handleUploadApkRequest(req, res, staticDir, parsedUrl.searchParams);
       return true;
     case "/uqload":
     case "/uqload/upload":

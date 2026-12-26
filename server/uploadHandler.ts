@@ -6,6 +6,32 @@ import path from 'node:path';
 const MAX_HEADER_BUFFER = 64 * 1024;
 const MAX_APK_BYTES = Number(process.env.MAX_APK_UPLOAD_BYTES || 200 * 1024 * 1024);
 
+export const APK_UPLOAD_TARGETS = {
+  streamnexus: 'app-streamnexus.apk',
+  movflix_iptv: 'movflix_iptv.apk',
+} as const;
+
+export type ApkUploadTargetKey = keyof typeof APK_UPLOAD_TARGETS;
+
+class ApkUploadHttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function resolveApkTargetFilename(targetKey?: string | null): string {
+  const normalized = (targetKey || '').trim().toLowerCase();
+  if (!normalized || normalized === 'streamnexus' || normalized === 'app-streamnexus') {
+    return APK_UPLOAD_TARGETS.streamnexus;
+  }
+  if (normalized === 'movflix_iptv' || normalized === 'movflix-iptv' || normalized === 'moflix_iptv') {
+    return APK_UPLOAD_TARGETS.movflix_iptv;
+  }
+  throw new ApkUploadHttpError(400, 'Destino de aplicación no válido');
+}
+
 function extractBoundary(contentType?: string): string | null {
   if (!contentType || !/multipart\/form-data/i.test(contentType)) {
     return null;
@@ -26,14 +52,6 @@ function parsePartDisposition(headerText: string): { name?: string; filename?: s
     name: nameMatch?.[1],
     filename: filenameMatch?.[1],
   };
-}
-
-class ApkUploadHttpError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
 }
 
 /**
@@ -205,7 +223,8 @@ export async function streamMultipartApkToFile(
 export async function handleUploadApkRequest(
   req: IncomingMessage,
   res: ServerResponse,
-  staticDir: string
+  staticDir: string,
+  searchParams?: URLSearchParams
 ): Promise<void> {
   const setCors = (status: number, body: unknown) => {
     res.statusCode = status;
@@ -227,7 +246,9 @@ export async function handleUploadApkRequest(
   }
 
   try {
-    const saved = await streamMultipartApkToFile(req, staticDir, 'app-streamnexus.apk');
+    const targetParam = searchParams?.get('app') ?? searchParams?.get('target');
+    const targetFilename = resolveApkTargetFilename(targetParam);
+    const saved = await streamMultipartApkToFile(req, staticDir, targetFilename);
     const host = req.headers['x-forwarded-host'] || req.headers.host || 'localhost';
     const proto = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim();
     const url = `${proto}://${host}/${saved.filename}`;

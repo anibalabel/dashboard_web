@@ -204,6 +204,40 @@ DOOPLEX_DB_NAME='mi_bd'
     });
     expect(apiUploadRes.status).toBe(200);
 
+    // 10. Subida de Moflix IPTV renombrada a movflix_iptv.apk y rechazo de destino inválido
+    const iptvApk = Buffer.from('PK\x03\x04FAKE_MOVFLIX_IPTV_APK');
+    const iptvMultipartBody = Buffer.concat([
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="mi-build-iptv.apk"\r\nContent-Type: application/vnd.android.package-archive\r\n\r\n`
+      ),
+      iptvApk,
+      Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]);
+
+    const iptvUploadRes = await fetch(`${base}/api/upload_app?app=movflix_iptv`, {
+      method: 'POST',
+      headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}` },
+      body: iptvMultipartBody,
+    });
+    expect(iptvUploadRes.status).toBe(200);
+    const iptvJson = (await iptvUploadRes.json()) as { success: boolean; filename: string; url: string };
+    expect(iptvJson.success).toBe(true);
+    expect(iptvJson.filename).toBe('movflix_iptv.apk');
+    expect(iptvJson.url).toContain('/movflix_iptv.apk');
+    expect(fs.readFileSync(path.join(distDir, 'movflix_iptv.apk'))).toEqual(iptvApk);
+
+    const iptvDownloadRes = await fetch(`${base}/movflix_iptv.apk`);
+    expect(iptvDownloadRes.status).toBe(200);
+    expect(iptvDownloadRes.headers.get('content-disposition')).toBe('attachment; filename="movflix_iptv.apk"');
+    expect(Buffer.from(await iptvDownloadRes.arrayBuffer())).toEqual(iptvApk);
+
+    const invalidTargetRes = await fetch(`${base}/api/upload_app?app=../evil`, {
+      method: 'POST',
+      headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}` },
+      body: iptvMultipartBody,
+    });
+    expect(invalidTargetRes.status).toBe(400);
+
     const badLoginRes = await fetch(`${base}/api/login_dooplex`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

@@ -1478,7 +1478,7 @@ export async function handleApiRequest(
       await handleUpdateVersion(req, res, staticDir);
       return true;
     case '/upload_app':
-      await handleUploadApkRequest(req, res, staticDir);
+      await handleUploadApkRequest(req, res, staticDir, parsedUrl.searchParams);
       return true;
     case '/uqload':
     case '/uqload/upload':

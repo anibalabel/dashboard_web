@@ -7,16 +7,31 @@ type VersionFile = {
   v?: unknown;
 };
 
-export default function VersionApp() {
-  const apkUrl = useMemo(() => {
-    if (typeof window === 'undefined') return '/app-streamnexus.apk';
-    return new URL('/app-streamnexus.apk', window.location.origin).toString();
-  }, []);
+interface ApkUploadConfig {
+  targetKey: 'streamnexus' | 'movflix_iptv';
+  title: string;
+  targetFilename: string;
+}
 
-  const jsonUrl = useMemo(() => {
-    if (typeof window === 'undefined') return '/v-streamnexus.json';
-    return new URL('/v-streamnexus.json', window.location.origin).toString();
-  }, []);
+const APK_UPLOAD_CARDS: readonly ApkUploadConfig[] = [
+  {
+    targetKey: 'streamnexus',
+    title: 'Subir APK — StreamNexus',
+    targetFilename: 'app-streamnexus.apk',
+  },
+  {
+    targetKey: 'movflix_iptv',
+    title: 'Subir APK — Moflix IPTV',
+    targetFilename: 'movflix_iptv.apk',
+  },
+];
+
+function ApkUploadCard({ title, targetKey, targetFilename }: ApkUploadConfig) {
+  const apkUrl = useMemo(() => {
+    const pathname = `/${targetFilename}`;
+    if (typeof window === 'undefined') return pathname;
+    return new URL(pathname, window.location.origin).toString();
+  }, [targetFilename]);
 
   const [apkFile, setApkFile] = useState<File | null>(null);
   const [apkUploading, setApkUploading] = useState(false);
@@ -24,13 +39,6 @@ export default function VersionApp() {
   const [apkOk, setApkOk] = useState<string | null>(null);
   const [apkDragOver, setApkDragOver] = useState(false);
   const apkInputRef = useRef<HTMLInputElement | null>(null);
-
-  const [versionLoading, setVersionLoading] = useState(false);
-  const [versionSaving, setVersionSaving] = useState(false);
-  const [versionError, setVersionError] = useState<string | null>(null);
-  const [versionOk, setVersionOk] = useState<string | null>(null);
-  const [currentVersion, setCurrentVersion] = useState<string | null>(null);
-  const [nextVersion, setNextVersion] = useState<string>('');
 
   const setApkCandidate = (file: File | null) => {
     setApkError(null);
@@ -50,6 +58,156 @@ export default function VersionApp() {
 
     setApkFile(file);
   };
+
+  const uploadApk = async () => {
+    setApkError(null);
+    setApkOk(null);
+
+    if (!apkFile) {
+      setApkError('Selecciona un archivo APK.');
+      return;
+    }
+
+    const formData = new FormData();
+    formData.append('file', apkFile, targetFilename);
+
+    setApkUploading(true);
+    try {
+      const res = await fetch(`/api/upload_app?app=${encodeURIComponent(targetKey)}`, {
+        method: 'POST',
+        body: formData
+      });
+
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setApkError((data && (data.error as string)) || `Error ${res.status} al subir el APK`);
+        return;
+      }
+
+      if (data && data.success) {
+        const savedName = (typeof data.filename === 'string' && data.filename) || targetFilename;
+        setApkOk(`APK subido correctamente como ${savedName}`);
+      } else {
+        setApkError((data && (data.error as string)) || 'No se pudo subir el APK');
+      }
+    } catch {
+      setApkError('Error de red al subir el APK.');
+    } finally {
+      setApkUploading(false);
+    }
+  };
+
+  return (
+    <div className="bg-white border border-gray-200 rounded-lg shadow-sm">
+      <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <Upload className="h-5 w-5 text-gray-700" />
+          <h3 className="text-base font-semibold text-gray-800">{title}</h3>
+        </div>
+        <a
+          href={apkUrl}
+          className="inline-flex items-center gap-2 text-sm font-medium text-blue-700 hover:text-blue-800"
+        >
+          <Download className="h-4 w-4" />
+          Descarga directa
+        </a>
+      </div>
+
+      <div className="px-6 py-5 space-y-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+          <div className="md:col-span-2">
+            <label className="block text-sm font-medium text-gray-700 mb-2">Archivo APK</label>
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => apkInputRef.current?.click()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  apkInputRef.current?.click();
+                }
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'copy';
+                setApkDragOver(true);
+              }}
+              onDragLeave={(e) => {
+                e.preventDefault();
+                setApkDragOver(false);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                setApkDragOver(false);
+                const file = e.dataTransfer.files?.[0] || null;
+                setApkCandidate(file);
+              }}
+              className={`flex flex-col items-center justify-center w-full rounded-lg border-2 border-dashed p-6 text-sm transition-colors cursor-pointer outline-none focus:ring-2 focus:ring-blue-500 ${
+                apkDragOver ? 'border-blue-500 bg-blue-50' : 'border-gray-300 bg-white hover:bg-gray-50'
+              }`}
+            >
+              <div className="flex items-center gap-2 text-gray-700">
+                <Upload className="h-4 w-4" />
+                <span>Arrastra y suelta el APK aquí, o haz clic para seleccionarlo</span>
+              </div>
+              <div className="mt-2 text-xs text-gray-500">
+                {apkFile ? `Seleccionado: ${apkFile.name}` : 'Solo archivos .apk'}
+              </div>
+              <input
+                ref={apkInputRef}
+                type="file"
+                accept=".apk"
+                onChange={(e) => setApkCandidate(e.target.files?.[0] || null)}
+                className="hidden"
+              />
+            </div>
+            <p className="mt-2 text-xs text-gray-500">
+              Se guardará como {targetFilename}
+            </p>
+          </div>
+          <button
+            onClick={uploadApk}
+            disabled={apkUploading || !apkFile}
+            className="flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 transition-colors shadow-sm"
+          >
+            {apkUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+            Subir
+          </button>
+        </div>
+
+        <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
+          <div className="text-xs text-gray-500">Link directo del APK</div>
+          <div className="mt-1 font-mono text-sm text-gray-800 break-all">{apkUrl}</div>
+        </div>
+
+        {apkError && (
+          <div className="flex items-start gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
+            <AlertCircle className="h-4 w-4 mt-0.5" />
+            <div>{apkError}</div>
+          </div>
+        )}
+        {apkOk && (
+          <div className="text-sm text-green-700 bg-green-50 border border-green-200 rounded-lg p-3">
+            {apkOk}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default function VersionApp() {
+  const jsonUrl = useMemo(() => {
+    if (typeof window === 'undefined') return '/v-streamnexus.json';
+    return new URL('/v-streamnexus.json', window.location.origin).toString();
+  }, []);
+
+  const [versionLoading, setVersionLoading] = useState(false);
+  const [versionSaving, setVersionSaving] = useState(false);
+  const [versionError, setVersionError] = useState<string | null>(null);
+  const [versionOk, setVersionOk] = useState<string | null>(null);
+  const [currentVersion, setCurrentVersion] = useState<string | null>(null);
+  const [nextVersion, setNextVersion] = useState<string>('');
 
   const loadVersion = async () => {
     setVersionLoading(true);
@@ -86,43 +244,6 @@ export default function VersionApp() {
   useEffect(() => {
     loadVersion();
   }, []);
-
-  const uploadApk = async () => {
-    setApkError(null);
-    setApkOk(null);
-
-    if (!apkFile) {
-      setApkError('Selecciona un archivo APK.');
-      return;
-    }
-
-    const formData = new FormData();
-    formData.append('file', apkFile, 'app-streamnexus.apk');
-
-    setApkUploading(true);
-    try {
-      const res = await fetch('/api/upload_app', {
-        method: 'POST',
-        body: formData
-      });
-
-      const data = await res.json().catch(() => null);
-      if (!res.ok) {
-        setApkError((data && (data.error as string)) || `Error ${res.status} al subir el APK`);
-        return;
-      }
-
-      if (data && data.success) {
-        setApkOk('APK subido correctamente como app-streamnexus.apk');
-      } else {
-        setApkError((data && (data.error as string)) || 'No se pudo subir el APK');
-      }
-    } catch {
-      setApkError('Error de red al subir el APK.');
-    } finally {
-      setApkUploading(false);
-    }
-  };
 
   const saveVersion = async () => {
     setVersionError(null);
@@ -177,101 +298,14 @@ export default function VersionApp() {
         </button>
       </div>
 
-      <div className="bg-white border border-gray-200 rounded-lg shadow-sm">
-        <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Upload className="h-5 w-5 text-gray-700" />
-            <h3 className="text-base font-semibold text-gray-800">Subir APK</h3>
-          </div>
-          <a
-            href={apkUrl}
-            className="inline-flex items-center gap-2 text-sm font-medium text-blue-700 hover:text-blue-800"
-          >
-            <Download className="h-4 w-4" />
-            Descarga directa
-          </a>
-        </div>
-
-        <div className="px-6 py-5 space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
-            <div className="md:col-span-2">
-              <label className="block text-sm font-medium text-gray-700 mb-2">Archivo APK</label>
-              <div
-                role="button"
-                tabIndex={0}
-                onClick={() => apkInputRef.current?.click()}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    apkInputRef.current?.click();
-                  }
-                }}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = 'copy';
-                  setApkDragOver(true);
-                }}
-                onDragLeave={(e) => {
-                  e.preventDefault();
-                  setApkDragOver(false);
-                }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setApkDragOver(false);
-                  const file = e.dataTransfer.files?.[0] || null;
-                  setApkCandidate(file);
-                }}
-                className={`flex flex-col items-center justify-center w-full rounded-lg border-2 border-dashed p-6 text-sm transition-colors cursor-pointer outline-none focus:ring-2 focus:ring-blue-500 ${
-                  apkDragOver ? 'border-blue-500 bg-blue-50' : 'border-gray-300 bg-white hover:bg-gray-50'
-                }`}
-              >
-                <div className="flex items-center gap-2 text-gray-700">
-                  <Upload className="h-4 w-4" />
-                  <span>Arrastra y suelta el APK aquí, o haz clic para seleccionarlo</span>
-                </div>
-                <div className="mt-2 text-xs text-gray-500">
-                  {apkFile ? `Seleccionado: ${apkFile.name}` : 'Solo archivos .apk'}
-                </div>
-                <input
-                  ref={apkInputRef}
-                  type="file"
-                  accept=".apk"
-                  onChange={(e) => setApkCandidate(e.target.files?.[0] || null)}
-                  className="hidden"
-                />
-              </div>
-              <p className="mt-2 text-xs text-gray-500">
-                Se guardará como app-streamnexus.apk
-              </p>
-            </div>
-            <button
-              onClick={uploadApk}
-              disabled={apkUploading || !apkFile}
-              className="flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 transition-colors shadow-sm"
-            >
-              {apkUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-              Subir
-            </button>
-          </div>
-
-          <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
-            <div className="text-xs text-gray-500">Link directo del APK</div>
-            <div className="mt-1 font-mono text-sm text-gray-800 break-all">{apkUrl}</div>
-          </div>
-
-          {apkError && (
-            <div className="flex items-start gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
-              <AlertCircle className="h-4 w-4 mt-0.5" />
-              <div>{apkError}</div>
-            </div>
-          )}
-          {apkOk && (
-            <div className="text-sm text-green-700 bg-green-50 border border-green-200 rounded-lg p-3">
-              {apkOk}
-            </div>
-          )}
-        </div>
-      </div>
+      {APK_UPLOAD_CARDS.map((card) => (
+        <ApkUploadCard
+          key={card.targetKey}
+          targetKey={card.targetKey}
+          title={card.title}
+          targetFilename={card.targetFilename}
+        />
+      ))}
 
       <div className="bg-white border border-gray-200 rounded-lg shadow-sm">
         <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
