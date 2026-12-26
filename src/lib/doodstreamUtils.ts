@@ -12,7 +12,7 @@ export {
 };
 
 const KNOWN_FOREIGN_HOST_REGEX =
-  /(?:^|\.)(?:vidsonic|rpmplay|p2pplay|ok\.ru|okru|streamtape|supervideo|mega\.nz|mega\.co|mail\.ru|mp4upload|lulustream|luluvdo|vidmoly|solidfiles|hxfile|player4me|audinifer|waaw|netu|zplayer|watchsb|sbplay|sbfast|streamlare|upnshare|upns|p2pstream|gumlet|burstcloud)(?:\.[a-z0-9-]+)*$/i;
+  /(?:^|\.)(?:vidhigh-player|vidhigh|vidsonic|rpmplay|p2pplay|ok\.ru|okru|streamtape|supervideo|mega\.nz|mega\.co|mail\.ru|mp4upload|lulustream|luluvdo|vidmoly|solidfiles|hxfile|player4me|audinifer|waaw|netu|zplayer|watchsb|sbplay|sbfast|streamlare|upnshare|upns|p2pstream|gumlet|burstcloud)(?:\.[a-z0-9-]+)*$/i;
 
 function toParsableUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
@@ -267,24 +267,6 @@ export function formatYoutubeUrl(url: string | null | undefined, serverName?: st
   return videoId ? `https://www.youtube.com/watch?v=${videoId}` : trimmed;
 }
 
-export function isVidhighUrlOrServer(url?: string | null, serverName?: string): boolean {
-  if (serverName && /\bvidhigh(?:-player)?\b/i.test(serverName)) {
-    return true;
-  }
-  const host = getHostname(url);
-  if (host) {
-    return /(?:^|\.)vidhigh(?:-player|[a-z0-9-]*)\.[a-z0-9-]+$/i.test(host);
-  }
-  return Boolean(url && /(?:^|\/\/)(?:[a-z0-9-]+\.)*vidhigh(?:-player|[a-z0-9-]*)\.[a-z0-9-]+/i.test(url));
-}
-
-/**
- * Normaliza enlaces de VidHigh (ej. https://vidhigh-player.com/VIDEO_ID) a https://smoothpre.com/v/VIDEO_ID
- */
-export function formatVidhighUrl(url: string | null | undefined, serverName?: string): string {
-  return formatStandardEmbed(url, serverName, isVidhighUrlOrServer, 'https://smoothpre.com/v/');
-}
-
 const HOST_HANDLERS: Array<{
   matches: (u?: string | null, s?: string) => boolean;
   format: (u: string, s?: string) => string;
@@ -292,7 +274,6 @@ const HOST_HANDLERS: Array<{
   { matches: isYoutubeUrlOrServer, format: formatYoutubeUrl },
   { matches: isVidaraUrlOrServer, format: formatVidaraUrl },
   { matches: isStreamwishUrlOrServer, format: formatStreamwishUrl },
-  { matches: isVidhighUrlOrServer, format: formatVidhighUrl },
   { matches: isEarnvidsUrlOrServer, format: formatEarnvidsUrl },
   { matches: isVoeUrlOrServer, format: formatVoeUrl },
   { matches: isMixdropUrlOrServer, format: formatMixdropUrl },
