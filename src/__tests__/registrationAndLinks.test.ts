@@ -99,6 +99,21 @@ describe('Canonical Server Link Normalization (All 9 Required Servers)', () => {
       'https://mega.nz/embed/abc!def'
     );
   });
+
+  it('normaliza STREAMCASH -> https://streamcash.to/embed/VIDEO_ID', () => {
+    expect(formatDoodstreamUrl('https://streamcash.to/embed/3b1gBnk1Qu')).toBe(
+      'https://streamcash.to/embed/3b1gBnk1Qu'
+    );
+    expect(formatDoodstreamUrl('https://streamcash.to/v/3b1gBnk1Qu')).toBe(
+      'https://streamcash.to/embed/3b1gBnk1Qu'
+    );
+    expect(formatDoodstreamUrl('http://www.streamcash.com/d/3b1gBnk1Qu')).toBe(
+      'https://streamcash.to/embed/3b1gBnk1Qu'
+    );
+    expect(formatDoodstreamUrl('https://mirror-example.net/e/3b1gBnk1Qu', 'STREAMCASH')).toBe(
+      'https://streamcash.to/embed/3b1gBnk1Qu'
+    );
+  });
 });
 
 describe('Constants & Registration Helpers (Byse, EarnVids, VidHide, YouTube, Vidara)', () => {
@@ -242,6 +257,18 @@ describe('Constants & Registration Helpers (Byse, EarnVids, VidHide, YouTube, Vi
     expect(primeload.link).toBe('https://primeload.co/e/pl123');
     expect(primeload.source).toBe('embed');
     expect(primeload.sourceFlags).toEqual({ embed: '1', youtubelink: '0', hls: '0', supported_hosts: '0' });
+
+    const streamcash = prepareRegistrationLink({
+      url: 'https://streamcash.sx/v/3b1gBnk1Qu',
+      server: 'streamcash',
+      header: 'STREAMCASH',
+      source: 'embed'
+    });
+    expect(streamcash.server).toBe('STREAMCASH');
+    expect(streamcash.header).toBe('STREAMCASH');
+    expect(streamcash.link).toBe('https://streamcash.to/embed/3b1gBnk1Qu');
+    expect(streamcash.source).toBe('embed');
+    expect(streamcash.sourceFlags).toEqual({ embed: '1', youtubelink: '0', hls: '0', supported_hosts: '0' });
 
     expect(buildDooplexSourceFlags('hls')).toEqual({ embed: '0', youtubelink: '0', hls: '1', supported_hosts: '0' });
     expect(getDooplexSourceBadgeLabel('youtubelink')).toBe('YOUTUBE');

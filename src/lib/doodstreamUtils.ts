@@ -12,7 +12,7 @@ export {
 };
 
 const KNOWN_FOREIGN_HOST_REGEX =
-  /(?:^|\.)(?:vidhigh-player|vidhigh|vidsonic|rpmplay|p2pplay|ok\.ru|okru|streamtape|supervideo|mega\.nz|mega\.co|mail\.ru|mp4upload|lulustream|luluvdo|streamcash|vidmoly|solidfiles|hxfile|player4me|audinifer|waaw|netu|zplayer|watchsb|sbplay|sbfast|streamlare|upnshare|upns|p2pstream|gumlet|burstcloud)(?:\.[a-z0-9-]+)*$/i;
+  /(?:^|\.)(?:vidhigh-player|vidhigh|vidsonic|rpmplay|p2pplay|ok\.ru|okru|streamtape|supervideo|mega\.nz|mega\.co|mail\.ru|mp4upload|lulustream|luluvdo|vidmoly|solidfiles|hxfile|player4me|audinifer|waaw|netu|zplayer|watchsb|sbplay|sbfast|streamlare|upnshare|upns|p2pstream|gumlet|burstcloud)(?:\.[a-z0-9-]+)*$/i;
 
 function toParsableUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
@@ -267,6 +267,24 @@ export function formatYoutubeUrl(url: string | null | undefined, serverName?: st
   return videoId ? `https://www.youtube.com/watch?v=${videoId}` : trimmed;
 }
 
+export function isStreamcashUrlOrServer(url?: string | null, serverName?: string): boolean {
+  if (serverName && /\bstreamcash\b/i.test(serverName)) {
+    return true;
+  }
+  const host = getHostname(url);
+  if (host) {
+    return /(?:^|\.)streamcash\.[a-z0-9-]+$/i.test(host);
+  }
+  return Boolean(url && /(?:^|\/\/)(?:[a-z0-9-]+\.)*streamcash\.[a-z0-9-]+/i.test(url));
+}
+
+/**
+ * Normaliza enlaces de STREAMCASH a https://streamcash.to/embed/VIDEO_ID
+ */
+export function formatStreamcashUrl(url: string | null | undefined, serverName?: string): string {
+  return formatStandardEmbed(url, serverName, isStreamcashUrlOrServer, 'https://streamcash.to/embed/');
+}
+
 const HOST_HANDLERS: Array<{
   matches: (u?: string | null, s?: string) => boolean;
   format: (u: string, s?: string) => string;
@@ -280,6 +298,7 @@ const HOST_HANDLERS: Array<{
   { matches: isDroploadUrlOrServer, format: formatDroploadUrl },
   { matches: isUqloadUrlOrServer, format: formatUqloadUrl },
   { matches: isFilemoonByseUrlOrServer, format: formatFilemoonByseUrl },
+  { matches: isStreamcashUrlOrServer, format: formatStreamcashUrl },
   {
     matches: isDoodstreamUrlOrServer,
     format: (u, s) => formatStandardEmbed(u, s, isDoodstreamUrlOrServer, 'https://playmogo.com/e/'),
