@@ -171,6 +171,8 @@ describe('Embed69 LINK_CHALLENGE + PoW Decryption & Validation', () => {
     expect(getEmbed69ServerMatchPriority('vidhigh', 'vidhigh')).toBe(2);
     expect(getEmbed69ServerMatchPriority('vidhigh', 'vidhide')).toBe(0);
     expect(getEmbed69ServerMatchPriority('vidhigh', 'earnvids')).toBe(0);
+    expect(getEmbed69ServerMatchPriority('filesunny', 'filesunny')).toBe(2);
+    expect(getEmbed69ServerMatchPriority('filesunny', 'voe')).toBe(0);
     expect(getEmbed69ServerMatchPriority('rapidvideo', 'rapidvideo')).toBe(2);
     expect(getEmbed69ServerMatchPriority('download', 'vidhigh')).toBe(0);
     expect(getEmbed69ServerMatchPriority('voe', 'streamwish')).toBe(0);
@@ -350,5 +352,24 @@ describe('PelisplusHD.bz Movies & Series Scraper Helpers', () => {
     await expect(
       parseAndDecryptEmbed69('<body>Access denied</body>')
     ).rejects.toThrow(/Access denied/i);
+
+    // Extrae servidor "filesunny" en sortedEmbeds sin alterar su URL
+    const fsUrls = await resolveEmbed69Urls(
+      [
+        {
+          video_language: 'LAT',
+          sortedEmbeds: [{ servername: 'filesunny', link: 'https://filesunny.com/e/abc123' }],
+        },
+      ],
+      'filesunny'
+    );
+    expect(fsUrls).toEqual({
+      lat: 'https://filesunny.com/e/abc123',
+      cast: null,
+      sub: null,
+    });
+    expect(formatDoodstreamUrl('https://filesunny.com/e/abc123', 'voe')).toBe(
+      'https://filesunny.com/e/abc123'
+    );
   });
 });

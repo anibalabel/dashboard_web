@@ -209,6 +209,7 @@ export default function ScraperMoviesPelisplus() {
                   <option value="earnvids">EarnVids</option>
                   <option value="vidhide">VidHide</option>
                   <option value="vidhigh">VidHigh</option>
+                  <option value="filesunny">Filesunny</option>
                   <option value="uqload">Uqload</option>
                 </select>
               </div>

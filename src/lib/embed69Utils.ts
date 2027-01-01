@@ -527,6 +527,7 @@ const EMBED69_SERVER_ALIAS_MAP: Record<string, string[]> = {
   earnvids: ['earnvids', 'earnvid', 'smoothpre', 'vidhide', 'vidhidepro', 'dhtpre', 'peytonepre', 'movearnpre', 'morencius'],
   vidhide: ['vidhide', 'vidhidepro', 'earnvids', 'earnvid', 'smoothpre', 'dhtpre', 'peytonepre', 'movearnpre', 'morencius'],
   vidhigh: ['vidhigh', 'vidhigh-player'],
+  filesunny: ['filesunny'],
   uqload: ['uqload', 'uq', 'uqlink'],
   doodstream: ['doodstream', 'dood', 'ds2play', 'dofast', 'playmogo'],
 };
