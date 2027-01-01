@@ -125,6 +125,10 @@ describe('Constants & Registration Helpers (Byse, EarnVids, VidHide, YouTube, Vi
     expect(HEADER_OPTIONS.some((o) => o.value === 'Primeload' && o.label === 'Primeload')).toBe(true);
     expect(SERVER_OPTIONS.some((o) => o.value === 'FLYFILE' && o.label === 'FLYFILE')).toBe(true);
     expect(HEADER_OPTIONS.some((o) => o.value === 'FLYFILE' && o.label === 'FLYFILE')).toBe(true);
+    expect(SERVER_OPTIONS.some((o) => o.value === 'STREAMCASH' && o.label === 'STREAMCASH')).toBe(true);
+    expect(HEADER_OPTIONS.some((o) => o.value === 'STREAMCASH' && o.label === 'STREAMCASH')).toBe(true);
+    expect(SERVER_OPTIONS.some((o) => o.value === 'LuluStream' && o.label === 'LuluStream')).toBe(true);
+    expect(HEADER_OPTIONS.some((o) => o.value === 'LuluStream' && o.label === 'LuluStream')).toBe(true);
     expect(SERVER_OPTIONS).toEqual(HEADER_OPTIONS);
 
     expect(SERVER_OPTIONS.some((o) => /filemoon|byse\.sx/i.test(o.value) || /filemoon/i.test(o.label))).toBe(false);
@@ -147,6 +151,9 @@ describe('Constants & Registration Helpers (Byse, EarnVids, VidHide, YouTube, Vi
     expect(normalizeServerLabel('primeload')).toBe('Primeload');
     expect(normalizeServerLabel('primeoad')).toBe('Primeload');
     expect(normalizeServerLabel('flyfile')).toBe('FLYFILE');
+    expect(normalizeServerLabel('streamcash')).toBe('STREAMCASH');
+    expect(normalizeServerLabel('lulustream')).toBe('LuluStream');
+    expect(normalizeServerLabel('luluvdo')).toBe('LuluStream');
     expect(normalizeServerLabel('1080P')).toBe('1080P');
 
     expect(inferSourceFromSelection('YouTube')).toBe('youtubelink');

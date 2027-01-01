@@ -31,6 +31,7 @@ export const HEADER_OPTIONS = [
   { value: 'YouTube', label: 'YouTube' },
   { value: 'Primeload', label: 'Primeload' },
   { value: 'FLYFILE', label: 'FLYFILE' },
+  { value: 'STREAMCASH', label: 'STREAMCASH' },
   { value: 'Directo', label: 'Directo' },
   { value: 'Flash', label: 'Flash' },
   { value: 'Otros Servidores', label: 'Otros Servidores' },

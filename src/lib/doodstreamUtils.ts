@@ -12,7 +12,7 @@ export {
 };
 
 const KNOWN_FOREIGN_HOST_REGEX =
-  /(?:^|\.)(?:vidhigh-player|vidhigh|vidsonic|rpmplay|p2pplay|ok\.ru|okru|streamtape|supervideo|mega\.nz|mega\.co|mail\.ru|mp4upload|lulustream|luluvdo|vidmoly|solidfiles|hxfile|player4me|audinifer|waaw|netu|zplayer|watchsb|sbplay|sbfast|streamlare|upnshare|upns|p2pstream|gumlet|burstcloud)(?:\.[a-z0-9-]+)*$/i;
+  /(?:^|\.)(?:vidhigh-player|vidhigh|vidsonic|rpmplay|p2pplay|ok\.ru|okru|streamtape|supervideo|mega\.nz|mega\.co|mail\.ru|mp4upload|lulustream|luluvdo|streamcash|vidmoly|solidfiles|hxfile|player4me|audinifer|waaw|netu|zplayer|watchsb|sbplay|sbfast|streamlare|upnshare|upns|p2pstream|gumlet|burstcloud)(?:\.[a-z0-9-]+)*$/i;
 
 function toParsableUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();

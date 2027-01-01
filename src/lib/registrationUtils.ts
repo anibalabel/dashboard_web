@@ -49,6 +49,12 @@ export function normalizeServerLabel(value?: string | null): string {
   if (/^flyfile$/i.test(low)) {
     return 'FLYFILE';
   }
+  if (/^streamcash$/i.test(low)) {
+    return 'STREAMCASH';
+  }
+  if (/^(?:lulustream|luluvdo)$/i.test(low)) {
+    return 'LuluStream';
+  }
   return trimmed;
 }
 
